@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -8,6 +10,8 @@ import '../qr_parser.dart';
 import 'faculty_tab.dart';
 
 /// Continuous scanner: keep showing ID cards one after another.
+/// The camera is stopped when the app goes to the background and
+/// restarted when it comes back (avoids "unexpected error" screens).
 class ScanScreen extends StatefulWidget {
   final Meeting meeting;
   const ScanScreen({super.key, required this.meeting});
@@ -16,11 +20,13 @@ class ScanScreen extends StatefulWidget {
   State<ScanScreen> createState() => _ScanScreenState();
 }
 
-class _ScanScreenState extends State<ScanScreen> {
+class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   final MobileScannerController _controller = MobileScannerController(
+    autoStart: false,
     detectionSpeed: DetectionSpeed.normal,
     formats: const [BarcodeFormat.qrCode],
   );
+  StreamSubscription<BarcodeCapture>? _sub;
 
   bool _busy = false;
   String? _lastRaw;
@@ -32,14 +38,53 @@ class _ScanScreenState extends State<ScanScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _sub = _controller.barcodes.listen(_onDetect);
+    unawaited(_startCamera());
     AppDb.instance.attendanceFor(widget.meeting.id!).then((l) {
       if (mounted) setState(() => _count = l.length);
     });
   }
 
+  Future<void> _startCamera() async {
+    try {
+      await _controller.start();
+    } catch (e) {
+      debugPrint('Camera start failed: $e');
+    }
+  }
+
+  Future<void> _restartCamera() async {
+    try {
+      await _controller.stop();
+    } catch (_) {}
+    await _startCamera();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (!_controller.value.hasCameraPermission) return;
+    switch (state) {
+      case AppLifecycleState.detached:
+      case AppLifecycleState.hidden:
+      case AppLifecycleState.paused:
+        return;
+      case AppLifecycleState.resumed:
+        _sub ??= _controller.barcodes.listen(_onDetect);
+        unawaited(_startCamera());
+      case AppLifecycleState.inactive:
+        unawaited(_sub?.cancel());
+        _sub = null;
+        unawaited(_controller.stop());
+    }
+  }
+
   @override
   void dispose() {
-    _controller.dispose();
+    WidgetsBinding.instance.removeObserver(this);
+    unawaited(_sub?.cancel());
+    _sub = null;
+    unawaited(_controller.dispose());
     super.dispose();
   }
 
@@ -105,6 +150,36 @@ class _ScanScreenState extends State<ScanScreen> {
         ),
       );
 
+  Widget _cameraError(BuildContext context, MobileScannerException error, Widget? child) {
+    final msg = switch (error.errorCode) {
+      MobileScannerErrorCode.permissionDenied =>
+        'Camera permission is off.\nOpen Settings → Apps → RC Attendance → Permissions → Camera → Allow.',
+      MobileScannerErrorCode.unsupported => 'This phone does not support camera scanning.',
+      _ => 'Camera could not start.\nClose other apps using the camera, then tap Retry.',
+    };
+    return Container(
+      color: Colors.black,
+      padding: const EdgeInsets.all(24),
+      child: Center(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const Icon(Icons.no_photography, color: Colors.white, size: 48),
+          const SizedBox(height: 12),
+          Text(msg, textAlign: TextAlign.center, style: const TextStyle(color: Colors.white, fontSize: 16)),
+          const SizedBox(height: 8),
+          Text('(${error.errorCode.name}${error.errorDetails?.message != null ? ': ${error.errorDetails!.message}' : ''})',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.white54, fontSize: 12)),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _restartCamera,
+            icon: const Icon(Icons.refresh),
+            label: const Text('Retry'),
+          ),
+        ]),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -127,14 +202,16 @@ class _ScanScreenState extends State<ScanScreen> {
         Expanded(
           flex: 3,
           child: Stack(fit: StackFit.expand, children: [
-            MobileScanner(controller: _controller, onDetect: _onDetect),
-            Center(
-              child: Container(
-                width: 240,
-                height: 240,
-                decoration: BoxDecoration(
-                  border: Border.all(color: Colors.white, width: 3),
-                  borderRadius: BorderRadius.circular(16),
+            MobileScanner(controller: _controller, errorBuilder: _cameraError),
+            IgnorePointer(
+              child: Center(
+                child: Container(
+                  width: 240,
+                  height: 240,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white, width: 3),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                 ),
               ),
             ),
@@ -142,9 +219,11 @@ class _ScanScreenState extends State<ScanScreen> {
               left: 0,
               right: 0,
               bottom: 16,
-              child: Text('Hold the ID card QR inside the box',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 4)])),
+              child: IgnorePointer(
+                child: Text('Hold the ID card QR inside the box',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 4)])),
+              ),
             ),
           ]),
         ),
