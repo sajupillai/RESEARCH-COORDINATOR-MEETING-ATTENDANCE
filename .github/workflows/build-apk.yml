@@ -1,0 +1,58 @@
+name: Build Android APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Put files into Flutter folders
+        run: |
+          mkdir -p lib/screens test
+          for f in main.dart db.dart qr_parser.dart csv_utils.dart; do
+            [ -f "$f" ] && mv "$f" lib/
+          done
+          for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart; do
+            [ -f "$f" ] && mv "$f" lib/screens/
+          done
+          [ -f widget_test.dart ] && mv widget_test.dart test/
+          rm -f build-apk.yml
+          find lib test -type f
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: 3.29.3
+          cache: true
+
+      - name: Create Android platform files
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org edu.college.rc --project-name faculty_attendance .
+          fi
+
+      - name: Camera permission and app name
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          grep -q 'android.permission.CAMERA' $M || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
+          sed -i 's|android:label="[^"]*"|android:label="RC Attendance"|' $M
+
+      - run: flutter pub get
+      - run: flutter test
+      - run: flutter build apk --release
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: RC-Attendance-APK
+          path: build/app/outputs/flutter-apk/app-release.apk
