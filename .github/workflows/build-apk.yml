@@ -48,6 +48,14 @@ jobs:
             sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
           sed -i 's|android:label="[^"]*"|android:label="RC Attendance"|' $M
 
+      - name: Set Android SDK versions (minSdk 23, compileSdk 36, NDK 27)
+        run: |
+          G=android/app/build.gradle.kts
+          sed -i -E 's|^(\s*)compileSdk\s*=.*|\1compileSdk = 36|' $G
+          sed -i -E 's|^(\s*)ndkVersion\s*=.*|\1ndkVersion = "27.0.12077973"|' $G
+          sed -i -E 's|^(\s*)minSdk\s*=.*|\1minSdk = 23|' $G
+          grep -nE 'compileSdk|ndkVersion|minSdk|targetSdk' $G
+
       - run: flutter pub get
       - run: flutter test
       - run: flutter build apk --release
