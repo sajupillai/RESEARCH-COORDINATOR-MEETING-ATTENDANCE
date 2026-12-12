@@ -1,0 +1,258 @@
+import 'package:flutter/material.dart';
+
+import '../csv_utils.dart';
+import '../db.dart';
+import '../qr_parser.dart';
+
+class FacultyTab extends StatefulWidget {
+  const FacultyTab({super.key});
+
+  @override
+  State<FacultyTab> createState() => FacultyTabState();
+}
+
+class FacultyTabState extends State<FacultyTab> {
+  List<Faculty> _list = [];
+  String _search = '';
+
+  @override
+  void initState() {
+    super.initState();
+    reload();
+  }
+
+  Future<void> reload() async {
+    final l = await AppDb.instance.allFaculty(search: _search);
+    if (mounted) setState(() => _list = l);
+  }
+
+  Future<void> _addOrEdit([Faculty? f]) async {
+    final res = await showFacultyForm(context, existing: f);
+    if (res == null) return;
+    await AppDb.instance.saveFaculty(res);
+    reload();
+  }
+
+  Future<void> _delete(Faculty f) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete faculty?'),
+        content: Text('Delete ${f.name} (${f.code}) from the list?\nPast attendance records are kept.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await AppDb.instance.deleteFaculty(f.code);
+    reload();
+  }
+
+  Future<void> _import() async {
+    final ctrl = TextEditingController();
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Import faculty list'),
+        content: SizedBox(
+          width: double.maxFinite,
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            const Text('Paste rows from Excel / Google Sheets / CSV.\nColumns: Faculty Code, Name, Department, Phone'),
+            const SizedBox(height: 8),
+            TextField(
+              controller: ctrl,
+              maxLines: 10,
+              decoration: const InputDecoration(
+                border: OutlineInputBorder(),
+                hintText: 'FAC1001,Dr. Anita Rao,CSE,9876543210\nFAC1002,Dr. Ravi Kumar,ECE,',
+              ),
+            ),
+          ]),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text), child: const Text('Import')),
+        ],
+      ),
+    );
+    if (text == null || text.trim().isEmpty) return;
+    final list = parseFacultyCsv(text);
+    final n = await AppDb.instance.importFaculty(list);
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported $n faculty')));
+    reload();
+  }
+
+  Future<void> _export() async {
+    final all = await AppDb.instance.allFaculty();
+    await shareCsv('Faculty_List.csv', [
+      ['Faculty Code', 'Name', 'Department', 'Phone'],
+      for (final f in all) [f.code, f.name, f.department, f.phone],
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text('Faculty (${_list.length})'),
+        actions: [
+          PopupMenuButton<String>(
+            onSelected: (v) => v == 'import' ? _import() : _export(),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'import', child: Text('Import list (paste CSV)')),
+              PopupMenuItem(value: 'export', child: Text('Export list')),
+            ],
+          ),
+        ],
+      ),
+      floatingActionButton: FloatingActionButton(
+        onPressed: () => _addOrEdit(),
+        tooltip: 'Add faculty',
+        child: const Icon(Icons.person_add),
+      ),
+      body: Column(children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+          child: TextField(
+            decoration: const InputDecoration(
+              prefixIcon: Icon(Icons.search),
+              hintText: 'Search code, name or department',
+              border: OutlineInputBorder(),
+              isDense: true,
+            ),
+            onChanged: (v) {
+              _search = v;
+              reload();
+            },
+          ),
+        ),
+        Expanded(
+          child: _list.isEmpty
+              ? const Center(
+                  child: Padding(
+                    padding: EdgeInsets.all(32),
+                    child: Text('No faculty yet.\nTap + to add one, or ⋮ → Import list to paste many at once.',
+                        textAlign: TextAlign.center),
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.only(bottom: 80),
+                  itemCount: _list.length,
+                  itemBuilder: (_, i) {
+                    final f = _list[i];
+                    return ListTile(
+                      leading: CircleAvatar(child: Text(f.name.isEmpty ? '?' : f.name[0].toUpperCase())),
+                      title: Text(f.name),
+                      subtitle: Text([f.code, if (f.department.isNotEmpty) f.department].join('  •  ')),
+                      onTap: () => _addOrEdit(f),
+                      trailing: IconButton(
+                        icon: const Icon(Icons.delete_outline),
+                        onPressed: () => _delete(f),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Add / edit faculty. [presetCode] pre-fills the code (used after scanning an unknown card).
+Future<Faculty?> showFacultyForm(BuildContext context, {Faculty? existing, String? presetCode}) {
+  return showDialog<Faculty>(
+    context: context,
+    builder: (_) => _FacultyForm(existing: existing, presetCode: presetCode),
+  );
+}
+
+class _FacultyForm extends StatefulWidget {
+  final Faculty? existing;
+  final String? presetCode;
+  const _FacultyForm({this.existing, this.presetCode});
+
+  @override
+  State<_FacultyForm> createState() => _FacultyFormState();
+}
+
+class _FacultyFormState extends State<_FacultyForm> {
+  final _key = GlobalKey<FormState>();
+  late final TextEditingController _code, _name, _dept, _phone;
+
+  @override
+  void initState() {
+    super.initState();
+    final e = widget.existing;
+    _code = TextEditingController(text: e?.code ?? widget.presetCode ?? '');
+    _name = TextEditingController(text: e?.name ?? '');
+    _dept = TextEditingController(text: e?.department ?? '');
+    _phone = TextEditingController(text: e?.phone ?? '');
+  }
+
+  @override
+  void dispose() {
+    _code.dispose();
+    _name.dispose();
+    _dept.dispose();
+    _phone.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final editing = widget.existing != null;
+    return AlertDialog(
+      title: Text(editing ? 'Edit faculty' : 'Add faculty'),
+      content: Form(
+        key: _key,
+        child: SingleChildScrollView(
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            TextFormField(
+              controller: _code,
+              enabled: !editing, // code is the key; delete & re-add to change it
+              textCapitalization: TextCapitalization.characters,
+              decoration: const InputDecoration(labelText: 'Faculty code (as on ID card QR)'),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+            ),
+            TextFormField(
+              controller: _name,
+              textCapitalization: TextCapitalization.words,
+              decoration: const InputDecoration(labelText: 'Name'),
+              validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+            ),
+            TextFormField(
+              controller: _dept,
+              decoration: const InputDecoration(labelText: 'Department'),
+            ),
+            TextFormField(
+              controller: _phone,
+              keyboardType: TextInputType.phone,
+              decoration: const InputDecoration(labelText: 'Phone (optional)'),
+            ),
+          ]),
+        ),
+      ),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            if (!_key.currentState!.validate()) return;
+            Navigator.pop(
+              context,
+              Faculty(
+                code: normalizeCode(_code.text),
+                name: _name.text.trim(),
+                department: _dept.text.trim(),
+                phone: _phone.text.trim(),
+              ),
+            );
+          },
+          child: const Text('Save'),
+        ),
+      ],
+    );
+  }
+}

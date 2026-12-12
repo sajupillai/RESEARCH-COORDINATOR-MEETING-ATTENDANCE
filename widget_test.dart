@@ -1,0 +1,35 @@
+import 'package:faculty_attendance/csv_utils.dart';
+import 'package:faculty_attendance/qr_parser.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+void main() {
+  test('plain faculty code', () {
+    expect(extractFacultyCode(' fac1023 '), 'FAC1023');
+  });
+
+  test('URL with query parameter', () {
+    expect(extractFacultyCode('https://college.edu/verify?code=FAC1023'), 'FAC1023');
+    expect(extractFacultyCode('https://college.edu/v?EmpID=1023'), '1023');
+  });
+
+  test('URL path', () {
+    expect(extractFacultyCode('https://college.edu/staff/FAC1023'), 'FAC1023');
+  });
+
+  test('labelled multi-line text', () {
+    expect(extractFacultyCode('Name: Dr. A Kumar\nEmp Code: FAC1023\nDept: CSE'), 'FAC1023');
+    expect(extractFacultyCode('Faculty Code - KCE/123'), 'KCE/123');
+  });
+
+  test('separated fields', () {
+    expect(extractFacultyCode('FAC1023|Dr. A Kumar|CSE'), 'FAC1023');
+  });
+
+  test('CSV import skips header and handles quotes/tabs', () {
+    final l = parseFacultyCsv(
+        'Faculty Code,Name,Department\nFAC1,"Rao, Anita",CSE\nFAC2\tRavi Kumar\tECE');
+    expect(l.length, 2);
+    expect(l[0].name, 'Rao, Anita');
+    expect(l[1].department, 'ECE');
+  });
+}
