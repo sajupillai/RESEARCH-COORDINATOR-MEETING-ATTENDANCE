@@ -24,8 +24,10 @@ Future<void> shareCsv(String fileName, List<List<Object?>> rows,
   final file = File('${dir.path}/$safe');
   // BOM so Excel shows non-English names correctly.
   await file.writeAsString('﻿${toCsv(rows)}');
-  await Share.shareXFiles([XFile(file.path, mimeType: 'text/csv')],
-      text: message);
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile(file.path, mimeType: 'text/csv')],
+    text: message,
+  ));
 }
 
 /// Splits one CSV line, supporting quoted fields. Tabs also work

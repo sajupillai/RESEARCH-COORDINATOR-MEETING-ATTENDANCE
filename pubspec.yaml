@@ -21,7 +21,7 @@ dependencies:
   image: ^4.9.1              # Stamps date, time and place on the photo
   url_launcher: ^6.3.3       # Open Google Maps and document links
   path_provider: ^2.1.5
-  share_plus: ^10.1.4        # Share exported CSV via WhatsApp / Gmail / Drive
+  share_plus: ^13.3.1        # Share exported CSV via WhatsApp / Gmail / Drive
   intl: ^0.20.2              # Date formatting
 
 dev_dependencies:

@@ -287,14 +287,14 @@ class GeoPhotoViewer extends StatelessWidget {
 
   Future<void> _share() async {
     final name = 'Meeting_photo_${DateFormat('yyyyMMdd_HHmmss').format(photo.taken)}.jpg';
-    await Share.shareXFiles(
-      [XFile.fromData(photo.jpeg, mimeType: 'image/jpeg', name: name)],
+    await SharePlus.instance.share(ShareParams(
+      files: [XFile.fromData(photo.jpeg, mimeType: 'image/jpeg', name: name)],
       fileNameOverrides: [name],
       text: [
         if (photo.address.isNotEmpty) photo.address,
         if (photo.hasLocation) photo.mapsUrl.toString(),
       ].join('\n'),
-    );
+    ));
   }
 
   Future<void> _delete(BuildContext context) async {
