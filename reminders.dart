@@ -84,12 +84,14 @@ class Reminders {
       ..sort((a, b) => a.start.compareTo(b.start));
     final next = enabled ? upcoming.take(20).toList() : <Meeting>[];
     final uid = Session.instance.current?.uid ?? '';
-    final calls = enabled ? _calls.where((c) => c.deadline.isAfter(now)).take(30).toList() : <FundingCall>[];
+    final calls = enabled
+        ? _calls.where((c) => c.deadline != null && c.deadline!.isAfter(now)).take(30).toList()
+        : <FundingCall>[];
 
     // Skip the work if nothing relevant changed since last time.
     final key = [
       ...next.map((m) => 'm${m.id}|${m.title}|${m.venue}|${m.start.millisecondsSinceEpoch}'),
-      ...calls.map((c) => 'c${c.id}|${c.title}|${c.deadline.millisecondsSinceEpoch}|${c.applying.containsKey(uid)}'),
+      ...calls.map((c) => 'c${c.id}|${c.title}|${c.deadline!.millisecondsSinceEpoch}|${c.applying.containsKey(uid)}'),
     ].join(';');
     if (key == _lastKey) return;
     _lastKey = key;
@@ -122,19 +124,20 @@ class Reminders {
         final close = isCoord || c.applying.containsKey(uid);
         final name = c.agency.isEmpty ? c.title : '${c.agency}: ${c.title}';
         DateTime at9(DateTime d) => DateTime(d.year, d.month, d.day, 9);
-        final week = at9(c.deadline.subtract(const Duration(days: 7)));
-        final dayB = at9(c.deadline.subtract(const Duration(days: 1)));
-        final same = at9(c.deadline);
+        final dl = c.deadline!;
+        final week = at9(dl.subtract(const Duration(days: 7)));
+        final dayB = at9(dl.subtract(const Duration(days: 1)));
+        final same = at9(dl);
         if (week.isAfter(now)) {
-          await _schedule(id, week, 'Funding deadline in 7 days', '$name\nCloses ${date.format(c.deadline)}');
+          await _schedule(id, week, 'Funding deadline in 7 days', '$name\nCloses ${date.format(dl)}');
         }
         id++;
         if (close && dayB.isAfter(now)) {
-          await _schedule(id, dayB, 'Funding deadline tomorrow', '$name\nCloses ${date.format(c.deadline)}');
+          await _schedule(id, dayB, 'Funding deadline tomorrow', '$name\nCloses ${date.format(dl)}');
         }
         id++;
-        if (close && same.isAfter(now) && same.isBefore(c.deadline)) {
-          await _schedule(id, same, 'Funding deadline today', '$name\nCloses at ${time.format(c.deadline)}');
+        if (close && same.isAfter(now) && same.isBefore(dl)) {
+          await _schedule(id, same, 'Funding deadline today', '$name\nCloses at ${time.format(dl)}');
         }
         id++;
       }

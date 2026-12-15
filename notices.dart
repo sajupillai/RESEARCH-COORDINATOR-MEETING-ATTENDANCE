@@ -101,21 +101,22 @@ class NoticeCenter {
     final uid = user?.uid ?? '';
     final dl = DateFormat('EEE d MMM, h:mm a');
     for (final c in _calls) {
-      if (!c.isOpen) continue;
+      if (!c.isOpen || c.deadline == null) continue;
+      final dlt = c.deadline!;
       final name = c.agency.isEmpty ? c.title : '${c.agency}: ${c.title}';
       final created = c.createdMs > 0 ? DateTime.fromMillisecondsSinceEpoch(c.createdMs) : null;
-      final left = c.daysLeft;
+      final left = c.daysLeft!;
       if (left <= 14) {
         final when = left == 0 ? 'today' : (left == 1 ? 'tomorrow' : 'in $left days');
         final mine = c.applying.containsKey(uid) ? ' (you are applying)' : '';
         // "New" when it enters the last 14, 7 and 1 days.
         final step = left <= 1 ? 1 : (left <= 7 ? 7 : 14);
-        final t = DateTime(c.deadline.year, c.deadline.month, c.deadline.day).subtract(Duration(days: step));
-        out.add(Notice(NoticeKind.fundingDeadline, 'Funding deadline $when$mine', '$name\nCloses ${dl.format(c.deadline)}',
-            created != null && created.isAfter(t) ? created : t,
+        final t = DateTime(dlt.year, dlt.month, dlt.day).subtract(Duration(days: step));
+        out.add(Notice(NoticeKind.fundingDeadline, 'Funding deadline $when$mine', '$name\nCloses ${dl.format(dlt)}',
+            created != null && !c.imported && created.isAfter(t) ? created : t,
             callId: c.id));
-      } else if (created != null && now.difference(created).inDays <= 14) {
-        out.add(Notice(NoticeKind.fundingNew, 'New funding call', '$name\nCloses ${dl.format(c.deadline)}', created,
+      } else if (created != null && !c.imported && now.difference(created).inDays <= 14) {
+        out.add(Notice(NoticeKind.fundingNew, 'New funding call', '$name\nCloses ${dl.format(dlt)}', created,
             callId: c.id));
       }
     }

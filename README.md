@@ -28,6 +28,9 @@ phone and upload automatically when the connection returns.
 - **Funding calls** (Funding tab): coordinators add grant calls (ANRF/SERB, DST, DBT, ...) with deadline, amount,
   link and eligibility notes; days-left countdown; faculty tap **I'm applying**; reminders 7 days before for everyone,
   and 1 day before and on the deadline morning for applicants; share a call to WhatsApp
+- **Import funding calls from Excel/CSV** (Funding tab → ⋮ → Import from Excel): columns like
+  Agency | Scheme | Deadline | Link | Notes; dates in any common format, or "Throughout the year" for always-open
+  calls; preview before adding; calls already in the app, repeated rows and past deadlines are skipped
 - **Attendance history**: each faculty member's meetings with Present / Late / Absent, totals and %
   (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)
 - **Faculty list**: add one at a time, or paste a whole list from Excel (`Code, Name, Department, Phone`)

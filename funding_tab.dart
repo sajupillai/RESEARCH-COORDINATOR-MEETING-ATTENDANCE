@@ -7,6 +7,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../db.dart';
 import '../session.dart';
 import 'account_screen.dart';
+import 'funding_import.dart';
 import 'notifications_screen.dart';
 
 /// Funding calls with deadlines. Coordinators add them; everyone sees them,
@@ -20,7 +21,7 @@ class FundingTab extends StatefulWidget {
 
 class _FundingTabState extends State<FundingTab> {
   late final Stream<List<FundingCall>> _stream = AppDb.instance.fundingCallsStream();
-  String _filter = 'Open'; // Open | Applying | Closed
+  String _filter = 'Upcoming'; // Upcoming | Always open | Applying | Closed
   String _search = '';
 
   bool get _canEdit => Session.instance.current?.isCoordinator ?? false;
@@ -31,7 +32,24 @@ class _FundingTabState extends State<FundingTab> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('Funding calls'),
-        actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
+        actions: [
+          if (_canEdit)
+            PopupMenuButton<String>(
+              tooltip: 'More',
+              onSelected: (v) {
+                if (v == 'import') importFundingCalls(context);
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(
+                  value: 'import',
+                  child: ListTile(leading: Icon(Icons.upload_file), title: Text('Import from Excel')),
+                ),
+              ],
+            ),
+          const NotificationBell(),
+          const AccountButton(),
+          const SizedBox(width: 8),
+        ],
       ),
       floatingActionButton: _canEdit
           ? FloatingActionButton.extended(
@@ -52,13 +70,15 @@ class _FundingTabState extends State<FundingTab> {
               c.title.toLowerCase().contains(q) ||
               c.agency.toLowerCase().contains(q) ||
               c.notes.toLowerCase().contains(q);
-          final open = all.where((c) => c.isOpen).toList();
+          final upcoming = all.where((c) => c.isOpen && !c.alwaysOpen).toList();
+          final always = all.where((c) => c.alwaysOpen).toList();
           final closed = all.where((c) => !c.isOpen).toList().reversed.toList(); // most recent first
-          final applying = open.where((c) => c.applying.containsKey(uid)).toList();
+          final applying = all.where((c) => c.isOpen && c.applying.containsKey(uid)).toList();
           final List<FundingCall> base = switch (_filter) {
+            'Always open' => always,
             'Applying' => applying,
             'Closed' => closed,
-            _ => open,
+            _ => upcoming,
           };
           final shown = base.where(match).toList();
 
@@ -79,7 +99,12 @@ class _FundingTabState extends State<FundingTab> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 12),
               child: Row(children: [
-                for (final (label, n) in [('Open', open.length), ('Applying', applying.length), ('Closed', closed.length)])
+                for (final (label, n) in [
+                  ('Upcoming', upcoming.length),
+                  ('Always open', always.length),
+                  ('Applying', applying.length),
+                  ('Closed', closed.length),
+                ])
                   Padding(
                     padding: const EdgeInsets.only(right: 8),
                     child: ChoiceChip(
@@ -98,7 +123,7 @@ class _FundingTabState extends State<FundingTab> {
                         child: Text(
                           all.isEmpty
                               ? (_canEdit
-                                  ? 'No funding calls yet.\nTap "Add call" to share a grant scheme and its deadline with everyone.'
+                                  ? 'No funding calls yet.\nTap "Add call", or ⋮ → Import from Excel to add many at once.'
                                   : 'No funding calls yet.\nCalls added by the coordinator appear here, with deadline reminders.')
                               : 'Nothing here.',
                           textAlign: TextAlign.center,
@@ -119,16 +144,18 @@ class _FundingTabState extends State<FundingTab> {
 }
 
 Color deadlineColor(FundingCall c) {
+  if (c.alwaysOpen) return Colors.blue;
   if (!c.isOpen) return Colors.grey;
-  final d = c.daysLeft;
+  final d = c.daysLeft!;
   if (d <= 3) return Colors.red;
   if (d <= 7) return Colors.orange;
   return Colors.green;
 }
 
 String deadlineText(FundingCall c) {
+  if (c.alwaysOpen) return c.deadlineNote.isNotEmpty && c.deadlineNote.length <= 24 ? c.deadlineNote : 'Always open';
   if (!c.isOpen) return 'Closed';
-  final d = c.daysLeft;
+  final d = c.daysLeft!;
   if (d <= 0) return 'Today';
   if (d == 1) return 'Tomorrow';
   return '$d days left';
@@ -156,11 +183,17 @@ class _CallCard extends StatelessWidget {
               width: 64,
               padding: const EdgeInsets.symmetric(vertical: 8),
               decoration: BoxDecoration(color: color.withValues(alpha: 0.12), borderRadius: BorderRadius.circular(10)),
-              child: Column(children: [
-                Text(DateFormat('d').format(c.deadline),
-                    style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
-                Text(DateFormat('MMM').format(c.deadline), style: TextStyle(color: color)),
-              ]),
+              child: c.deadline == null
+                  ? Column(children: [
+                      Icon(Icons.all_inclusive, color: color, size: 26),
+                      Text('Open', style: TextStyle(color: color)),
+                    ])
+                  : Column(children: [
+                      Text(DateFormat('d').format(c.deadline!),
+                          style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
+                      Text(DateFormat(c.deadline!.year == DateTime.now().year ? 'MMM' : 'MMM yy').format(c.deadline!),
+                          style: TextStyle(color: color)),
+                    ]),
             ),
             const SizedBox(width: 12),
             Expanded(
@@ -174,7 +207,7 @@ class _CallCard extends StatelessWidget {
                 Wrap(spacing: 6, runSpacing: 4, children: [
                   Chip(
                     visualDensity: VisualDensity.compact,
-                    avatar: Icon(Icons.hourglass_bottom, size: 16, color: color),
+                    avatar: Icon(c.alwaysOpen ? Icons.all_inclusive : Icons.hourglass_bottom, size: 16, color: color),
                     label: Text(deadlineText(c), style: TextStyle(color: color, fontWeight: FontWeight.w600)),
                     side: BorderSide(color: color.withValues(alpha: 0.4)),
                   ),
@@ -232,7 +265,9 @@ class _CallDetail extends StatelessWidget {
       '📢 Funding call${c.agency.isEmpty ? '' : ' – ${c.agency}'}',
       c.title,
       if (c.amount.isNotEmpty) 'Support: ${c.amount}',
-      'Deadline: ${DateFormat('EEE d MMM yyyy, h:mm a').format(c.deadline)}',
+      c.deadline == null
+          ? 'Deadline: ${c.deadlineNote.isEmpty ? 'Open throughout the year' : c.deadlineNote}'
+          : 'Deadline: ${DateFormat('EEE d MMM yyyy, h:mm a').format(c.deadline!)}',
       if (c.notes.isNotEmpty) '\n${c.notes}',
       if (c.link.isNotEmpty) '\n${c.link}',
     ].join('\n');
@@ -298,9 +333,15 @@ class _CallDetail extends StatelessWidget {
         Card(
           color: color.withValues(alpha: 0.10),
           child: ListTile(
-            leading: Icon(Icons.event_busy, color: color),
-            title: Text('Deadline: ${DateFormat('EEE d MMM yyyy, h:mm a').format(c.deadline)}'),
-            subtitle: Text(deadlineText(c), style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+            leading: Icon(c.alwaysOpen ? Icons.all_inclusive : Icons.event_busy, color: color),
+            title: Text(c.deadline == null
+                ? 'No fixed deadline'
+                : 'Deadline: ${DateFormat('EEE d MMM yyyy, h:mm a').format(c.deadline!)}'),
+            subtitle: Text(
+                c.alwaysOpen
+                    ? (c.deadlineNote.isEmpty ? 'Open throughout the year' : c.deadlineNote)
+                    : deadlineText(c),
+                style: TextStyle(color: color, fontWeight: FontWeight.bold)),
           ),
         ),
         if (c.link.isNotEmpty)
@@ -345,7 +386,7 @@ class _CallDetail extends StatelessWidget {
                     label: const Text('I\'m applying'),
                   ),
           ),
-        if (c.isOpen)
+        if (c.isOpen && !c.alwaysOpen)
           const Padding(
             padding: EdgeInsets.only(top: 6),
             child: Text(
@@ -397,10 +438,12 @@ class _CallFormState extends State<_CallForm> {
   late final _notes = TextEditingController(text: widget.existing?.notes ?? '');
   late DateTime _deadline = widget.existing?.deadline ??
       DateTime(DateTime.now().year, DateTime.now().month, DateTime.now().day + 30, 17);
+  late bool _always = widget.existing != null && widget.existing!.deadline == null;
+  late final _deadlineNote = TextEditingController(text: widget.existing?.deadlineNote ?? '');
 
   @override
   void dispose() {
-    for (final c in [_agency, _title, _amount, _link, _notes]) {
+    for (final c in [_agency, _title, _amount, _link, _notes, _deadlineNote]) {
       c.dispose();
     }
     super.dispose();
@@ -433,7 +476,8 @@ class _CallFormState extends State<_CallForm> {
                   id: widget.existing?.id,
                   agency: _agency.text.trim(),
                   title: _title.text.trim(),
-                  deadline: _deadline,
+                  deadline: _always ? null : _deadline,
+                  deadlineNote: _deadlineNote.text.trim(),
                   amount: _amount.text.trim(),
                   link: _link.text.trim(),
                   notes: _notes.text.trim(),
@@ -467,13 +511,28 @@ class _CallFormState extends State<_CallForm> {
             validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
           ),
           const SizedBox(height: 8),
-          ListTile(
+          SwitchListTile(
             contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.event_busy),
-            title: const Text('Deadline *'),
-            subtitle: Text(DateFormat('EEE d MMM yyyy, h:mm a').format(_deadline)),
-            trailing: const Icon(Icons.edit_calendar),
-            onTap: _pickDate,
+            title: const Text('No fixed deadline'),
+            subtitle: const Text('Open throughout the year / rolling'),
+            value: _always,
+            onChanged: (v) => setState(() => _always = v),
+          ),
+          if (!_always)
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.event_busy),
+              title: const Text('Deadline *'),
+              subtitle: Text(DateFormat('EEE d MMM yyyy, h:mm a').format(_deadline)),
+              trailing: const Icon(Icons.edit_calendar),
+              onTap: _pickDate,
+            ),
+          TextFormField(
+            controller: _deadlineNote,
+            decoration: InputDecoration(
+              labelText: 'Deadline note (optional)',
+              hintText: _always ? 'e.g. Two calls a year: July and December' : 'e.g. Internal deadline 3 days earlier',
+            ),
           ),
           TextFormField(
             controller: _amount,

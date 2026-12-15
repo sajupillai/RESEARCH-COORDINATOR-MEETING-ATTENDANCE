@@ -459,9 +459,31 @@ class AppDb {
 
   CollectionReference<Map<String, dynamic>> get _calls => _fs.collection('fundingCalls');
 
-  /// All calls, nearest deadline first.
-  Stream<List<FundingCall>> fundingCallsStream() => _calls.snapshots().map(
-      (s) => s.docs.map(FundingCall.fromDoc).toList()..sort((a, b) => a.deadline.compareTo(b.deadline)));
+  /// All calls: nearest deadline first, then always-open calls by agency.
+  Stream<List<FundingCall>> fundingCallsStream() =>
+      _calls.snapshots().map((s) => s.docs.map(FundingCall.fromDoc).toList()..sort(compareCalls));
+
+  static int compareCalls(FundingCall a, FundingCall b) {
+    if (a.deadline != null && b.deadline != null) return a.deadline!.compareTo(b.deadline!);
+    if (a.deadline != null) return -1;
+    if (b.deadline != null) return 1;
+    final c = a.agency.toLowerCase().compareTo(b.agency.toLowerCase());
+    return c != 0 ? c : a.title.toLowerCase().compareTo(b.title.toLowerCase());
+  }
+
+  /// Adds many calls at once (Import from Excel). Returns how many were added.
+  Future<int> importFundingCalls(List<FundingCall> calls) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    for (var i = 0; i < calls.length; i += 400) {
+      final batch = _fs.batch();
+      for (final c in calls.skip(i).take(400)) {
+        batch.set(_calls.doc(),
+            {...c.toMap(), 'applying': <String, Object?>{}, 'source': 'import', 'createdMs': now, 'updatedMs': now});
+      }
+      await _commit(batch.commit());
+    }
+    return calls.length;
+  }
 
   Future<void> saveFundingCall(FundingCall c) async {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -567,44 +589,59 @@ class MeetingPhoto {
   }
 }
 
-/// A research funding call (grant scheme) with a submission deadline.
+/// A research funding call (grant scheme). Most have a submission deadline;
+/// "always open" calls (throughout the year / rolling) have none.
 class FundingCall {
   final String? id;
   final String agency; // ANRF (SERB), DST, DBT, ...
   final String title;
-  final DateTime deadline;
+  final DateTime? deadline; // null = always open
+  final String deadlineNote; // e.g. "Not specified", "Till 2031", call windows
   final String link;
   final String amount; // free text, e.g. "Up to Rs 60 lakh / 3 years"
   final String notes; // eligibility, internal deadline, documents needed
   final Map<String, Applicant> applying; // uid -> applicant
   final int createdMs;
+  final bool imported; // added in bulk from Excel (not announced as "new")
 
   const FundingCall({
     this.id,
     required this.agency,
     required this.title,
-    required this.deadline,
+    this.deadline,
+    this.deadlineNote = '',
     this.link = '',
     this.amount = '',
     this.notes = '',
     this.applying = const {},
     this.createdMs = 0,
+    this.imported = false,
   });
 
-  bool get isOpen => !deadline.isBefore(DateTime.now());
+  bool get alwaysOpen => deadline == null;
 
-  /// Whole days left until the deadline date (0 = today, negative = closed).
-  int get daysLeft {
+  bool get isOpen => deadline == null || !deadline!.isBefore(DateTime.now());
+
+  /// Whole days left until the deadline date (0 = today, negative = closed,
+  /// null = always open).
+  int? get daysLeft {
+    if (deadline == null) return null;
     final n = DateTime.now();
     final today = DateTime(n.year, n.month, n.day);
-    final d = DateTime(deadline.year, deadline.month, deadline.day);
+    final d = DateTime(deadline!.year, deadline!.month, deadline!.day);
     return d.difference(today).inDays;
   }
+
+  /// Same call? (used to skip duplicates when importing)
+  String get matchKey =>
+      '${agency.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}|${title.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '')}';
 
   Map<String, Object?> toMap() => {
         'agency': agency,
         'title': title,
-        'deadlineMs': deadline.millisecondsSinceEpoch,
+        'deadlineMs': deadline?.millisecondsSinceEpoch,
+        'alwaysOpen': deadline == null,
+        'deadlineNote': deadlineNote,
         'link': link,
         'amount': amount,
         'notes': notes,
@@ -625,16 +662,19 @@ class FundingCall {
         }
       });
     }
+    final ms = (m['deadlineMs'] as num?)?.toInt();
     return FundingCall(
       id: d.id,
       agency: (m['agency'] as String?) ?? '',
       title: (m['title'] as String?) ?? '',
-      deadline: DateTime.fromMillisecondsSinceEpoch((m['deadlineMs'] as num?)?.toInt() ?? 0),
+      deadline: (ms == null || ms == 0 || m['alwaysOpen'] == true) ? null : DateTime.fromMillisecondsSinceEpoch(ms),
+      deadlineNote: (m['deadlineNote'] as String?) ?? '',
       link: (m['link'] as String?) ?? '',
       amount: (m['amount'] as String?) ?? '',
       notes: (m['notes'] as String?) ?? '',
       applying: apps,
       createdMs: (m['createdMs'] as num?)?.toInt() ?? 0,
+      imported: m['source'] == 'import',
     );
   }
 }
