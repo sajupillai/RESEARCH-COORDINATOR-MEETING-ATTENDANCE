@@ -239,30 +239,34 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   }
 }
 
-/// Shown when the APK was built without google-services.json.
+/// Shown when Firebase could not start; says exactly why.
 class FirebaseSetupNeededScreen extends StatelessWidget {
-  const FirebaseSetupNeededScreen({super.key});
+  final String problem;
+  const FirebaseSetupNeededScreen({super.key, required this.problem});
 
   @override
-  Widget build(BuildContext context) => const Scaffold(
+  Widget build(BuildContext context) => Scaffold(
         body: SafeArea(
           child: Padding(
-            padding: EdgeInsets.all(24),
+            padding: const EdgeInsets.all(24),
             child: Center(
-              child: Column(mainAxisSize: MainAxisSize.min, children: [
-                Icon(Icons.cloud_off, size: 56),
-                SizedBox(height: 12),
-                Text('Firebase is not set up yet',
-                    style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-                SizedBox(height: 12),
-                Text(
-                  'This copy of the app was built without the file google-services.json.\n\n'
-                  'Upload google-services.json from your Firebase project to the GitHub repository '
-                  '(next to README.md), wait for the new build to finish, then install the new APK.\n\n'
-                  'See "Firebase setup" in the README.',
-                  textAlign: TextAlign.center,
-                ),
-              ]),
+              child: SingleChildScrollView(
+                child: Column(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.cloud_off, size: 56),
+                  const SizedBox(height: 12),
+                  const Text('Firebase is not set up yet',
+                      style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 12),
+                  SelectableText('Reason: $problem', textAlign: TextAlign.center,
+                      style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                  const SizedBox(height: 12),
+                  const Text(
+                    'If the reason says the file was not found, this APK is an older build. '
+                    'Download the newest "RC-Attendance-APK-build-…" from the Actions tab on GitHub.',
+                    textAlign: TextAlign.center,
+                  ),
+                ]),
+              ),
             ),
           ),
         ),

@@ -79,9 +79,18 @@ jobs:
 
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
+
+      - name: Check the Firebase file is inside the APK
+        run: |
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -i "firebase/" || true
+          if unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "assets/firebase/google-services.json"; then
+            echo "OK: google-services.json is inside the APK (build ${{ github.run_number }})"
+          else
+            echo "::warning::google-services.json is NOT inside this APK"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RC-Attendance-APK
+          name: RC-Attendance-APK-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk

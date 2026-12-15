@@ -12,22 +12,24 @@ import 'session.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  var ready = false;
+  String? problem;
   final options = await loadFirebaseOptions();
-  if (options != null) {
+  if (options == null) {
+    problem = 'google-services.json was not found inside this app.';
+  } else {
     try {
-      await Firebase.initializeApp(options: options);
-      ready = true;
+      if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: options);
     } catch (e) {
-      debugPrint('Firebase init failed: $e');
+      problem = 'Firebase could not start: $e';
     }
   }
-  runApp(AttendanceApp(firebaseReady: ready));
+  runApp(AttendanceApp(problem: problem));
 }
 
 class AttendanceApp extends StatelessWidget {
-  final bool firebaseReady;
-  const AttendanceApp({super.key, required this.firebaseReady});
+  /// Why Firebase could not start, or null when it is ready.
+  final String? problem;
+  const AttendanceApp({super.key, this.problem});
 
   @override
   Widget build(BuildContext context) {
@@ -38,7 +40,7 @@ class AttendanceApp extends StatelessWidget {
         colorSchemeSeed: const Color(0xFF1E5AA8),
         useMaterial3: true,
       ),
-      home: firebaseReady ? const AuthGate() : const FirebaseSetupNeededScreen(),
+      home: problem == null ? const AuthGate() : FirebaseSetupNeededScreen(problem: problem!),
     );
   }
 }
