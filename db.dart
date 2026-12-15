@@ -1,7 +1,25 @@
-import 'package:path/path.dart' as p;
-import 'package:sqflite/sqflite.dart';
+import 'dart:async';
+
+import 'package:cloud_firestore/cloud_firestore.dart';
 
 import 'qr_parser.dart';
+
+// All data now lives in Firebase Cloud Firestore, so every phone that is
+// logged in sees the same faculty list, meetings and attendance, live.
+// Firestore keeps an offline copy on the phone: scans made without internet
+// are saved locally and uploaded automatically when the connection returns.
+//
+// Collections:
+//   faculty/{id}      code, name, department, phone
+//   meetings/{id}     title, venue, startMs, lateAfterMin, presentCount
+//   attendance/{id}   meetingId, facultyCode, name, department, scanMs, status, method
+//   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty')
+//   config/app        firstCoordinator (set once, by the very first account)
+
+/// Firestore document ids cannot contain "/", but faculty codes can (e.g. KCE/123).
+String docIdForCode(String code) => Uri.encodeComponent(normalizeCode(code));
+
+String attendanceId(String meetingId, String code) => '${meetingId}_${docIdForCode(code)}';
 
 class Faculty {
   final String code;
@@ -20,20 +38,28 @@ class Faculty {
       {'code': code, 'name': name, 'department': department, 'phone': phone};
 
   factory Faculty.fromMap(Map<String, Object?> m) => Faculty(
-        code: m['code'] as String,
+        code: (m['code'] as String?) ?? '',
         name: (m['name'] as String?) ?? '',
         department: (m['department'] as String?) ?? '',
         phone: (m['phone'] as String?) ?? '',
       );
+
+  bool matches(String search) {
+    final q = search.trim().toLowerCase();
+    if (q.isEmpty) return true;
+    return code.toLowerCase().contains(q) ||
+        name.toLowerCase().contains(q) ||
+        department.toLowerCase().contains(q);
+  }
 }
 
 class Meeting {
-  final int? id;
+  final String? id;
   final String title;
   final String venue;
   final DateTime start;
   final int lateAfterMinutes; // scans after start + this are marked "Late"
-  final int presentCount; // filled in by list queries
+  final int presentCount;
 
   const Meeting({
     this.id,
@@ -47,24 +73,27 @@ class Meeting {
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
 
   Map<String, Object?> toMap() => {
-        if (id != null) 'id': id,
         'title': title,
         'venue': venue,
-        'start_ms': start.millisecondsSinceEpoch,
-        'late_after_min': lateAfterMinutes,
+        'startMs': start.millisecondsSinceEpoch,
+        'lateAfterMin': lateAfterMinutes,
       };
 
-  factory Meeting.fromMap(Map<String, Object?> m) => Meeting(
-        id: m['id'] as int,
-        title: m['title'] as String,
-        venue: (m['venue'] as String?) ?? '',
-        start: DateTime.fromMillisecondsSinceEpoch(m['start_ms'] as int),
-        lateAfterMinutes: (m['late_after_min'] as int?) ?? 10,
-        presentCount: (m['present_count'] as int?) ?? 0,
-      );
+  factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const {};
+    return Meeting(
+      id: d.id,
+      title: (m['title'] as String?) ?? '',
+      venue: (m['venue'] as String?) ?? '',
+      start: DateTime.fromMillisecondsSinceEpoch((m['startMs'] as num?)?.toInt() ?? 0),
+      lateAfterMinutes: (m['lateAfterMin'] as num?)?.toInt() ?? 10,
+      presentCount: (m['presentCount'] as num?)?.toInt() ?? 0,
+    );
+  }
 }
 
 class AttendanceEntry {
+  final String meetingId;
   final String code;
   final String name;
   final String department;
@@ -73,6 +102,7 @@ class AttendanceEntry {
   final String method; // QR | Manual
 
   const AttendanceEntry({
+    required this.meetingId,
     required this.code,
     required this.name,
     required this.department,
@@ -80,6 +110,29 @@ class AttendanceEntry {
     required this.status,
     required this.method,
   });
+
+  factory AttendanceEntry.fromMap(Map<String, dynamic> m) => AttendanceEntry(
+        meetingId: (m['meetingId'] as String?) ?? '',
+        code: (m['facultyCode'] as String?) ?? '',
+        name: (m['name'] as String?) ?? '(removed)',
+        department: (m['department'] as String?) ?? '',
+        time: DateTime.fromMillisecondsSinceEpoch((m['scanMs'] as num?)?.toInt() ?? 0),
+        status: (m['status'] as String?) ?? 'Present',
+        method: (m['method'] as String?) ?? 'QR',
+      );
+
+  /// Uses the current name from the faculty list when it is available.
+  AttendanceEntry withFaculty(Faculty? f) => f == null
+      ? this
+      : AttendanceEntry(
+          meetingId: meetingId,
+          code: code,
+          name: f.name,
+          department: f.department,
+          time: time,
+          status: status,
+          method: method,
+        );
 }
 
 class FacultySummary {
@@ -91,6 +144,16 @@ class FacultySummary {
   const FacultySummary(this.faculty, this.attended, this.late, this.totalMeetings);
 
   double get percent => totalMeetings == 0 ? 0 : attended * 100 / totalMeetings;
+}
+
+/// One row of a faculty member's attendance history.
+class HistoryRow {
+  final Meeting meeting;
+  final AttendanceEntry? entry; // null = absent
+
+  const HistoryRow(this.meeting, this.entry);
+
+  String get status => entry?.status ?? 'Absent';
 }
 
 enum MarkOutcome { present, late, duplicate, unknown }
@@ -108,217 +171,181 @@ class AppDb {
   AppDb._();
   static final AppDb instance = AppDb._();
 
-  Database? _db;
+  FirebaseFirestore get _fs => FirebaseFirestore.instance;
+  CollectionReference<Map<String, dynamic>> get _faculty => _fs.collection('faculty');
+  CollectionReference<Map<String, dynamic>> get _meetings => _fs.collection('meetings');
+  CollectionReference<Map<String, dynamic>> get _attendance => _fs.collection('attendance');
 
-  Future<Database> get db async => _db ??= await _open();
-
-  Future<Database> _open() async {
-    final path = p.join(await getDatabasesPath(), 'faculty_attendance.db');
-    return openDatabase(
-      path,
-      version: 1,
-      onConfigure: (db) => db.execute('PRAGMA foreign_keys = ON'),
-      onCreate: (db, version) async {
-        await db.execute('''
-          CREATE TABLE faculty(
-            code TEXT PRIMARY KEY,
-            name TEXT NOT NULL,
-            department TEXT,
-            phone TEXT
-          )''');
-        await db.execute('''
-          CREATE TABLE meetings(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            title TEXT NOT NULL,
-            venue TEXT,
-            start_ms INTEGER NOT NULL,
-            late_after_min INTEGER NOT NULL DEFAULT 10
-          )''');
-        await db.execute('''
-          CREATE TABLE attendance(
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            meeting_id INTEGER NOT NULL REFERENCES meetings(id) ON DELETE CASCADE,
-            faculty_code TEXT NOT NULL,
-            scan_ms INTEGER NOT NULL,
-            status TEXT NOT NULL,
-            method TEXT NOT NULL,
-            UNIQUE(meeting_id, faculty_code)
-          )''');
-      },
-    );
+  /// Waits for the server to confirm a write, but not forever: when the phone
+  /// is offline the write is already saved locally and will upload later.
+  Future<void> _commit(Future<void> write) async {
+    try {
+      await write.timeout(const Duration(seconds: 5));
+    } on TimeoutException {
+      // Offline or slow network: kept in the local queue, synced automatically.
+    }
   }
 
   // ---------------- Faculty ----------------
 
+  static int _byName(Faculty a, Faculty b) =>
+      a.name.toLowerCase().compareTo(b.name.toLowerCase());
+
+  List<Faculty> _facultyFrom(QuerySnapshot<Map<String, dynamic>> s) =>
+      s.docs.map((d) => Faculty.fromMap(d.data())).toList()..sort(_byName);
+
+  Stream<List<Faculty>> facultyStream() => _faculty.snapshots().map(_facultyFrom);
+
   Future<List<Faculty>> allFaculty({String search = ''}) async {
-    final d = await db;
-    final q = '%${search.trim()}%';
-    final rows = search.trim().isEmpty
-        ? await d.query('faculty', orderBy: 'name COLLATE NOCASE')
-        : await d.query('faculty',
-            where: 'code LIKE ? OR name LIKE ? OR department LIKE ?',
-            whereArgs: [q, q, q],
-            orderBy: 'name COLLATE NOCASE');
-    return rows.map(Faculty.fromMap).toList();
+    final list = _facultyFrom(await _faculty.get());
+    return list.where((f) => f.matches(search)).toList();
   }
 
   Future<Faculty?> getFaculty(String code) async {
-    final d = await db;
-    final rows = await d.query('faculty',
-        where: 'code = ?', whereArgs: [normalizeCode(code)], limit: 1);
-    return rows.isEmpty ? null : Faculty.fromMap(rows.first);
+    final d = await _faculty.doc(docIdForCode(code)).get();
+    return d.exists ? Faculty.fromMap(d.data()!) : null;
   }
 
-  Future<void> saveFaculty(Faculty f) async {
-    final d = await db;
-    await d.insert(
-      'faculty',
-      Faculty(
+  Faculty _clean(Faculty f) => Faculty(
         code: normalizeCode(f.code),
         name: f.name.trim(),
         department: f.department.trim(),
         phone: f.phone.trim(),
-      ).toMap(),
-      conflictAlgorithm: ConflictAlgorithm.replace,
-    );
+      );
+
+  Future<void> saveFaculty(Faculty f) async {
+    final c = _clean(f);
+    await _commit(_faculty.doc(docIdForCode(c.code)).set(c.toMap()));
   }
 
   Future<void> deleteFaculty(String code) async {
-    final d = await db;
-    await d.delete('faculty', where: 'code = ?', whereArgs: [code]);
+    await _commit(_faculty.doc(docIdForCode(code)).delete());
   }
 
   /// Bulk insert/update. Returns number of rows saved.
   Future<int> importFaculty(List<Faculty> list) async {
-    final d = await db;
-    final batch = d.batch();
-    for (final f in list) {
-      batch.insert(
-        'faculty',
-        Faculty(
-          code: normalizeCode(f.code),
-          name: f.name.trim(),
-          department: f.department.trim(),
-          phone: f.phone.trim(),
-        ).toMap(),
-        conflictAlgorithm: ConflictAlgorithm.replace,
-      );
+    for (var i = 0; i < list.length; i += 400) {
+      final batch = _fs.batch();
+      for (final f in list.skip(i).take(400)) {
+        final c = _clean(f);
+        batch.set(_faculty.doc(docIdForCode(c.code)), c.toMap());
+      }
+      await _commit(batch.commit());
     }
-    await batch.commit(noResult: true);
     return list.length;
   }
 
   // ---------------- Meetings ----------------
 
+  Stream<List<Meeting>> meetingsStream() => _meetings
+      .orderBy('startMs', descending: true)
+      .snapshots()
+      .map((s) => s.docs.map(Meeting.fromDoc).toList());
+
   Future<List<Meeting>> allMeetings() async {
-    final d = await db;
-    final rows = await d.rawQuery('''
-      SELECT m.*, (SELECT COUNT(*) FROM attendance a WHERE a.meeting_id = m.id) AS present_count
-      FROM meetings m ORDER BY m.start_ms DESC''');
-    return rows.map(Meeting.fromMap).toList();
+    final s = await _meetings.orderBy('startMs', descending: true).get();
+    return s.docs.map(Meeting.fromDoc).toList();
   }
 
-  Future<Meeting> getMeeting(int id) async {
-    final d = await db;
-    final rows = await d.rawQuery('''
-      SELECT m.*, (SELECT COUNT(*) FROM attendance a WHERE a.meeting_id = m.id) AS present_count
-      FROM meetings m WHERE m.id = ?''', [id]);
-    return Meeting.fromMap(rows.first);
-  }
+  Stream<Meeting?> meetingStream(String id) =>
+      _meetings.doc(id).snapshots().map((d) => d.exists ? Meeting.fromDoc(d) : null);
 
-  Future<int> saveMeeting(Meeting m) async {
-    final d = await db;
-    if (m.id == null) return d.insert('meetings', m.toMap());
-    await d.update('meetings', m.toMap(), where: 'id = ?', whereArgs: [m.id]);
+  Future<Meeting> getMeeting(String id) async => Meeting.fromDoc(await _meetings.doc(id).get());
+
+  Future<String> saveMeeting(Meeting m) async {
+    if (m.id == null) {
+      final ref = _meetings.doc();
+      await _commit(ref.set({...m.toMap(), 'presentCount': 0}));
+      return ref.id;
+    }
+    await _commit(_meetings.doc(m.id).update(m.toMap()));
     return m.id!;
   }
 
-  Future<void> deleteMeeting(int id) async {
-    final d = await db;
-    await d.delete('meetings', where: 'id = ?', whereArgs: [id]);
+  Future<void> deleteMeeting(String id) async {
+    final rows = await _attendance.where('meetingId', isEqualTo: id).get();
+    final refs = [for (final d in rows.docs) d.reference, _meetings.doc(id)];
+    for (var i = 0; i < refs.length; i += 400) {
+      final batch = _fs.batch();
+      for (final r in refs.skip(i).take(400)) {
+        batch.delete(r);
+      }
+      await _commit(batch.commit());
+    }
   }
 
   // ---------------- Attendance ----------------
 
-  Future<MarkResult> markAttendance(Meeting m, String rawCode,
-      {String method = 'QR'}) async {
+  Future<MarkResult> markAttendance(Meeting m, String rawCode, {String method = 'QR'}) async {
     final code = normalizeCode(rawCode);
-    final d = await db;
     final f = await getFaculty(code);
     if (f == null) return MarkResult(MarkOutcome.unknown, code);
 
-    final existing = await d.query('attendance',
-        where: 'meeting_id = ? AND faculty_code = ?',
-        whereArgs: [m.id, code],
-        limit: 1);
-    if (existing.isNotEmpty) {
+    final ref = _attendance.doc(attendanceId(m.id!, code));
+    final existing = await ref.get();
+    if (existing.exists) {
       return MarkResult(MarkOutcome.duplicate, code,
-          faculty: f,
-          time: DateTime.fromMillisecondsSinceEpoch(
-              existing.first['scan_ms'] as int));
+          faculty: f, time: AttendanceEntry.fromMap(existing.data()!).time);
     }
 
     final now = DateTime.now();
     final late = now.isAfter(m.lateCutoff);
-    await d.insert('attendance', {
-      'meeting_id': m.id,
-      'faculty_code': code,
-      'scan_ms': now.millisecondsSinceEpoch,
-      'status': late ? 'Late' : 'Present',
-      'method': method,
-    });
-    return MarkResult(late ? MarkOutcome.late : MarkOutcome.present, code,
-        faculty: f, time: now);
+    final batch = _fs.batch()
+      ..set(ref, {
+        'meetingId': m.id,
+        'facultyCode': code,
+        'name': f.name,
+        'department': f.department,
+        'scanMs': now.millisecondsSinceEpoch,
+        'status': late ? 'Late' : 'Present',
+        'method': method,
+      })
+      ..update(_meetings.doc(m.id), {'presentCount': FieldValue.increment(1)});
+    await _commit(batch.commit());
+    return MarkResult(late ? MarkOutcome.late : MarkOutcome.present, code, faculty: f, time: now);
   }
 
-  Future<void> removeAttendance(int meetingId, String code) async {
-    final d = await db;
-    await d.delete('attendance',
-        where: 'meeting_id = ? AND faculty_code = ?',
-        whereArgs: [meetingId, code]);
+  Future<void> removeAttendance(String meetingId, String code) async {
+    final ref = _attendance.doc(attendanceId(meetingId, code));
+    if (!(await ref.get()).exists) return;
+    final batch = _fs.batch()
+      ..delete(ref)
+      ..update(_meetings.doc(meetingId), {'presentCount': FieldValue.increment(-1)});
+    await _commit(batch.commit());
   }
 
-  Future<List<AttendanceEntry>> attendanceFor(int meetingId) async {
-    final d = await db;
-    final rows = await d.rawQuery('''
-      SELECT a.faculty_code, a.scan_ms, a.status, a.method,
-             COALESCE(f.name, '(removed)') AS name, COALESCE(f.department, '') AS department
-      FROM attendance a LEFT JOIN faculty f ON f.code = a.faculty_code
-      WHERE a.meeting_id = ? ORDER BY a.scan_ms''', [meetingId]);
-    return rows
-        .map((r) => AttendanceEntry(
-              code: r['faculty_code'] as String,
-              name: r['name'] as String,
-              department: r['department'] as String,
-              time: DateTime.fromMillisecondsSinceEpoch(r['scan_ms'] as int),
-              status: r['status'] as String,
-              method: r['method'] as String,
-            ))
-        .toList();
-  }
+  List<AttendanceEntry> _entriesFrom(QuerySnapshot<Map<String, dynamic>> s) =>
+      s.docs.map((d) => AttendanceEntry.fromMap(d.data())).toList()
+        ..sort((a, b) => a.time.compareTo(b.time));
 
-  Future<List<Faculty>> absentFor(int meetingId) async {
-    final d = await db;
-    final rows = await d.rawQuery('''
-      SELECT * FROM faculty f
-      WHERE f.code NOT IN (SELECT faculty_code FROM attendance WHERE meeting_id = ?)
-      ORDER BY f.name COLLATE NOCASE''', [meetingId]);
-    return rows.map(Faculty.fromMap).toList();
-  }
+  /// Live list of everyone marked for one meeting (updates as others scan).
+  Stream<List<AttendanceEntry>> attendanceStream(String meetingId) =>
+      _attendance.where('meetingId', isEqualTo: meetingId).snapshots().map(_entriesFrom);
+
+  Future<List<AttendanceEntry>> attendanceFor(String meetingId) async =>
+      _entriesFrom(await _attendance.where('meetingId', isEqualTo: meetingId).get());
 
   Future<List<FacultySummary>> facultySummary() async {
-    final d = await db;
-    final total = Sqflite.firstIntValue(
-            await d.rawQuery('SELECT COUNT(*) FROM meetings')) ??
-        0;
-    final rows = await d.rawQuery('''
-      SELECT f.*,
-        (SELECT COUNT(*) FROM attendance a WHERE a.faculty_code = f.code) AS attended,
-        (SELECT COUNT(*) FROM attendance a WHERE a.faculty_code = f.code AND a.status = 'Late') AS late
-      FROM faculty f ORDER BY f.name COLLATE NOCASE''');
-    return rows
-        .map((r) => FacultySummary(Faculty.fromMap(r), r['attended'] as int,
-            r['late'] as int, total))
-        .toList();
+    final faculty = await allFaculty();
+    final meetings = (await _meetings.get()).docs.length;
+    final all = _entriesFrom(await _attendance.get());
+    final attended = <String, int>{};
+    final late = <String, int>{};
+    for (final e in all) {
+      attended[e.code] = (attended[e.code] ?? 0) + 1;
+      if (e.status == 'Late') late[e.code] = (late[e.code] ?? 0) + 1;
+    }
+    return [
+      for (final f in faculty) FacultySummary(f, attended[f.code] ?? 0, late[f.code] ?? 0, meetings),
+    ];
+  }
+
+  /// Every meeting, newest first, with this faculty member's status in it.
+  Future<List<HistoryRow>> historyFor(String code) async {
+    final c = normalizeCode(code);
+    final meetings = await allMeetings();
+    final mine = _entriesFrom(await _attendance.where('facultyCode', isEqualTo: c).get());
+    final byMeeting = {for (final e in mine) e.meetingId: e};
+    return [for (final m in meetings) HistoryRow(m, byMeeting[m.id])];
   }
 }

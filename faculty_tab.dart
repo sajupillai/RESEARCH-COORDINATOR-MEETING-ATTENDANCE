@@ -3,6 +3,8 @@ import 'package:flutter/material.dart';
 import '../csv_utils.dart';
 import '../db.dart';
 import '../qr_parser.dart';
+import 'account_screen.dart';
+import 'history_screen.dart';
 
 class FacultyTab extends StatefulWidget {
   const FacultyTab({super.key});
@@ -12,25 +14,14 @@ class FacultyTab extends StatefulWidget {
 }
 
 class FacultyTabState extends State<FacultyTab> {
-  List<Faculty> _list = [];
+  // Live list: changes made on any coordinator's phone appear here at once.
+  late final Stream<List<Faculty>> _stream = AppDb.instance.facultyStream();
   String _search = '';
-
-  @override
-  void initState() {
-    super.initState();
-    reload();
-  }
-
-  Future<void> reload() async {
-    final l = await AppDb.instance.allFaculty(search: _search);
-    if (mounted) setState(() => _list = l);
-  }
 
   Future<void> _addOrEdit([Faculty? f]) async {
     final res = await showFacultyForm(context, existing: f);
     if (res == null) return;
     await AppDb.instance.saveFaculty(res);
-    reload();
   }
 
   Future<void> _delete(Faculty f) async {
@@ -47,7 +38,6 @@ class FacultyTabState extends State<FacultyTab> {
     );
     if (ok != true) return;
     await AppDb.instance.deleteFaculty(f.code);
-    reload();
   }
 
   Future<void> _import() async {
@@ -82,7 +72,6 @@ class FacultyTabState extends State<FacultyTab> {
     final n = await AppDb.instance.importFaculty(list);
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Imported $n faculty')));
-    reload();
   }
 
   Future<void> _export() async {
@@ -95,68 +84,94 @@ class FacultyTabState extends State<FacultyTab> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        title: Text('Faculty (${_list.length})'),
-        actions: [
-          PopupMenuButton<String>(
-            onSelected: (v) => v == 'import' ? _import() : _export(),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'import', child: Text('Import list (paste CSV)')),
-              PopupMenuItem(value: 'export', child: Text('Export list')),
+    return StreamBuilder<List<Faculty>>(
+      stream: _stream,
+      builder: (context, snap) {
+        final all = snap.data ?? const <Faculty>[];
+        final list = all.where((f) => f.matches(_search)).toList();
+        return Scaffold(
+          appBar: AppBar(
+            title: Text('Faculty (${all.length})'),
+            actions: [
+              PopupMenuButton<String>(
+                onSelected: (v) => v == 'import' ? _import() : _export(),
+                itemBuilder: (_) => const [
+                  PopupMenuItem(value: 'import', child: Text('Import list (paste CSV)')),
+                  PopupMenuItem(value: 'export', child: Text('Export list')),
+                ],
+              ),
+              const AccountButton(),
+              const SizedBox(width: 8),
             ],
           ),
-        ],
-      ),
-      floatingActionButton: FloatingActionButton(
-        onPressed: () => _addOrEdit(),
-        tooltip: 'Add faculty',
-        child: const Icon(Icons.person_add),
-      ),
-      body: Column(children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-          child: TextField(
-            decoration: const InputDecoration(
-              prefixIcon: Icon(Icons.search),
-              hintText: 'Search code, name or department',
-              border: OutlineInputBorder(),
-              isDense: true,
-            ),
-            onChanged: (v) {
-              _search = v;
-              reload();
-            },
+          floatingActionButton: FloatingActionButton(
+            onPressed: () => _addOrEdit(),
+            tooltip: 'Add faculty',
+            child: const Icon(Icons.person_add),
           ),
-        ),
-        Expanded(
-          child: _list.isEmpty
-              ? const Center(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Text('No faculty yet.\nTap + to add one, or ⋮ → Import list to paste many at once.',
-                        textAlign: TextAlign.center),
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.only(bottom: 80),
-                  itemCount: _list.length,
-                  itemBuilder: (_, i) {
-                    final f = _list[i];
-                    return ListTile(
-                      leading: CircleAvatar(child: Text(f.name.isEmpty ? '?' : f.name[0].toUpperCase())),
-                      title: Text(f.name),
-                      subtitle: Text([f.code, if (f.department.isNotEmpty) f.department].join('  •  ')),
-                      onTap: () => _addOrEdit(f),
-                      trailing: IconButton(
-                        icon: const Icon(Icons.delete_outline),
-                        onPressed: () => _delete(f),
-                      ),
-                    );
-                  },
+          body: Column(children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              child: TextField(
+                decoration: const InputDecoration(
+                  prefixIcon: Icon(Icons.search),
+                  hintText: 'Search code, name or department',
+                  border: OutlineInputBorder(),
+                  isDense: true,
                 ),
-        ),
-      ]),
+                onChanged: (v) => setState(() => _search = v),
+              ),
+            ),
+            Expanded(
+              child: snap.hasError
+                  ? Center(child: Text('Could not load faculty: ${snap.error}'))
+                  : !snap.hasData
+                      ? const Center(child: CircularProgressIndicator())
+                      : list.isEmpty
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(32),
+                                child: Text(
+                                    all.isEmpty
+                                        ? 'No faculty yet.\nTap + to add one, or ⋮ → Import list to paste many at once.'
+                                        : 'No match for "$_search".',
+                                    textAlign: TextAlign.center),
+                              ),
+                            )
+                          : ListView.builder(
+                              padding: const EdgeInsets.only(bottom: 80),
+                              itemCount: list.length,
+                              itemBuilder: (_, i) {
+                                final f = list[i];
+                                return ListTile(
+                                  leading: CircleAvatar(
+                                      child: Text(f.name.isEmpty ? '?' : f.name[0].toUpperCase())),
+                                  title: Text(f.name),
+                                  subtitle:
+                                      Text([f.code, if (f.department.isNotEmpty) f.department].join('  •  ')),
+                                  onTap: () => _addOrEdit(f),
+                                  trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                                    IconButton(
+                                      icon: const Icon(Icons.history),
+                                      tooltip: 'Attendance history',
+                                      onPressed: () => Navigator.push(
+                                          context,
+                                          MaterialPageRoute(
+                                              builder: (_) => HistoryScreen(facultyCode: f.code))),
+                                    ),
+                                    IconButton(
+                                      icon: const Icon(Icons.delete_outline),
+                                      tooltip: 'Delete',
+                                      onPressed: () => _delete(f),
+                                    ),
+                                  ]),
+                                );
+                              },
+                            ),
+            ),
+          ]),
+        );
+      },
     );
   }
 }

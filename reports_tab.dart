@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../csv_utils.dart';
 import '../db.dart';
+import 'account_screen.dart';
+import 'history_screen.dart';
 
 /// Attendance percentage of every faculty member across all meetings.
 class ReportsTab extends StatefulWidget {
@@ -14,6 +16,8 @@ class ReportsTab extends StatefulWidget {
 class ReportsTabState extends State<ReportsTab> {
   List<FacultySummary> _rows = [];
   bool _lowFirst = false;
+  bool _loading = true;
+  Object? _error;
 
   @override
   void initState() {
@@ -22,12 +26,23 @@ class ReportsTabState extends State<ReportsTab> {
   }
 
   Future<void> reload() async {
-    final r = await AppDb.instance.facultySummary();
-    if (!mounted) return;
-    setState(() {
-      _rows = r;
-      _sort();
-    });
+    try {
+      final r = await AppDb.instance.facultySummary();
+      if (!mounted) return;
+      setState(() {
+        _rows = r;
+        _sort();
+        _loading = false;
+        _error = null;
+      });
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _error = e;
+        });
+      }
+    }
   }
 
   void _sort() {
@@ -72,13 +87,20 @@ class ReportsTabState extends State<ReportsTab> {
             }),
           ),
           IconButton(onPressed: _export, icon: const Icon(Icons.share), tooltip: 'Export CSV'),
+          const AccountButton(),
+          const SizedBox(width: 8),
         ],
       ),
-      body: _rows.isEmpty
+      body: _loading
+          ? const Center(child: CircularProgressIndicator())
+          : _error != null
+              ? Center(child: TextButton(onPressed: reload, child: Text('Could not load reports. Tap to retry.\n$_error')))
+          : _rows.isEmpty
           ? const Center(child: Text('Add faculty and hold meetings to see reports.'))
           : RefreshIndicator(
               onRefresh: reload,
               child: ListView.builder(
+                physics: const AlwaysScrollableScrollPhysics(),
                 itemCount: _rows.length,
                 itemBuilder: (_, i) {
                   final s = _rows[i];
@@ -95,6 +117,8 @@ class ReportsTabState extends State<ReportsTab> {
                         backgroundColor: c.withValues(alpha: 0.15),
                       ),
                     ]),
+                    onTap: () => Navigator.push(context,
+                        MaterialPageRoute(builder: (_) => HistoryScreen(facultyCode: s.faculty.code))),
                     trailing: Text('${s.percent.toStringAsFixed(0)}%',
                         style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: c)),
                   );

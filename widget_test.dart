@@ -1,4 +1,5 @@
 import 'package:faculty_attendance/csv_utils.dart';
+import 'package:faculty_attendance/db.dart';
 import 'package:faculty_attendance/qr_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,6 +24,19 @@ void main() {
 
   test('separated fields', () {
     expect(extractFacultyCode('FAC1023|Dr. A Kumar|CSE'), 'FAC1023');
+  });
+
+  test('faculty codes with "/" make valid Firestore document ids', () {
+    expect(docIdForCode('kce/123'), 'KCE%2F123');
+    expect(attendanceId('m1', 'KCE/123'), 'm1_KCE%2F123');
+    expect(docIdForCode(' fac1 '), 'FAC1');
+  });
+
+  test('faculty search matches code, name or department', () {
+    const f = Faculty(code: 'FAC1', name: 'Dr. Anita Rao', department: 'CSE');
+    expect(f.matches('anita'), isTrue);
+    expect(f.matches('cse'), isTrue);
+    expect(f.matches('ece'), isFalse);
   });
 
   test('CSV import skips header and handles quotes/tabs', () {

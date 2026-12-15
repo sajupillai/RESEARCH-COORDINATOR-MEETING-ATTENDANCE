@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
 import '../db.dart';
+import '../session.dart';
+import 'account_screen.dart';
 import 'meeting_detail_screen.dart';
 
 class MeetingsTab extends StatefulWidget {
@@ -12,23 +14,7 @@ class MeetingsTab extends StatefulWidget {
 }
 
 class MeetingsTabState extends State<MeetingsTab> {
-  List<Meeting> _meetings = [];
-  bool _loading = true;
-
-  @override
-  void initState() {
-    super.initState();
-    reload();
-  }
-
-  Future<void> reload() async {
-    final list = await AppDb.instance.allMeetings();
-    if (!mounted) return;
-    setState(() {
-      _meetings = list;
-      _loading = false;
-    });
-  }
+  late final Stream<List<Meeting>> _stream = AppDb.instance.meetingsStream();
 
   Future<void> _newMeeting() async {
     final m = await showMeetingForm(context);
@@ -37,51 +23,58 @@ class MeetingsTabState extends State<MeetingsTab> {
     if (!mounted) return;
     await Navigator.push(
         context, MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: id)));
-    reload();
   }
 
   @override
   Widget build(BuildContext context) {
     final fmt = DateFormat('EEE, d MMM yyyy • h:mm a');
+    final canEdit = Session.instance.current?.isCoordinator ?? false;
     return Scaffold(
-      appBar: AppBar(title: const Text('RC Meetings')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _newMeeting,
-        icon: const Icon(Icons.add),
-        label: const Text('New meeting'),
+      appBar: AppBar(
+        title: const Text('RC Meetings'),
+        actions: const [AccountButton(), SizedBox(width: 8)],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _meetings.isEmpty
-              ? const _Empty(
-                  icon: Icons.event_available,
-                  text: 'No meetings yet.\nAdd faculty in the Faculty tab, then tap “New meeting”.')
-              : RefreshIndicator(
-                  onRefresh: reload,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 96),
-                    itemCount: _meetings.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final m = _meetings[i];
-                      return ListTile(
-                        leading: CircleAvatar(child: Text('${m.presentCount}')),
-                        title: Text(m.title),
-                        subtitle: Text([fmt.format(m.start), if (m.venue.isNotEmpty) m.venue]
-                            .join('\n')),
-                        isThreeLine: m.venue.isNotEmpty,
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () async {
-                          await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => MeetingDetailScreen(meetingId: m.id!)));
-                          reload();
-                        },
-                      );
-                    },
-                  ),
-                ),
+      floatingActionButton: canEdit
+          ? FloatingActionButton.extended(
+              onPressed: _newMeeting,
+              icon: const Icon(Icons.add),
+              label: const Text('New meeting'),
+            )
+          : null,
+      body: StreamBuilder<List<Meeting>>(
+        stream: _stream,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return _Empty(icon: Icons.cloud_off, text: 'Could not load meetings.\n${snap.error}');
+          }
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final meetings = snap.data!;
+          if (meetings.isEmpty) {
+            return _Empty(
+                icon: Icons.event_available,
+                text: canEdit
+                    ? 'No meetings yet.\nAdd faculty in the Faculty tab, then tap “New meeting”.'
+                    : 'No meetings yet.\nMeetings appear here as soon as a coordinator creates them.');
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.only(bottom: 96),
+            itemCount: meetings.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final m = meetings[i];
+              return ListTile(
+                leading: CircleAvatar(child: Text('${m.presentCount}')),
+                title: Text(m.title),
+                subtitle: Text([fmt.format(m.start), if (m.venue.isNotEmpty) m.venue].join('\n')),
+                isThreeLine: m.venue.isNotEmpty,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: m.id!))),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }

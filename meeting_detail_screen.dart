@@ -3,47 +3,36 @@ import 'package:intl/intl.dart';
 
 import '../csv_utils.dart';
 import '../db.dart';
+import '../session.dart';
 import 'faculty_tab.dart';
 import 'meetings_tab.dart';
 import 'scan_screen.dart';
 
 class MeetingDetailScreen extends StatefulWidget {
-  final int meetingId;
+  final String meetingId;
   const MeetingDetailScreen({super.key, required this.meetingId});
 
   @override
   State<MeetingDetailScreen> createState() => _MeetingDetailScreenState();
 }
 
+/// Live view of one meeting: anyone logged in sees who is present, late or
+/// absent, updating as coordinators scan. Coordinators can also scan and edit.
 class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
+  late final Stream<Meeting?> _meetingStream = AppDb.instance.meetingStream(widget.meetingId);
+  late final Stream<List<AttendanceEntry>> _attStream = AppDb.instance.attendanceStream(widget.meetingId);
+  late final Stream<List<Faculty>> _facStream = AppDb.instance.facultyStream();
+
   Meeting? _meeting;
   List<AttendanceEntry> _present = [];
   List<Faculty> _absent = [];
   bool _showAbsent = false;
 
-  @override
-  void initState() {
-    super.initState();
-    _load();
-  }
-
-  Future<void> _load() async {
-    final db = AppDb.instance;
-    final m = await db.getMeeting(widget.meetingId);
-    final p = await db.attendanceFor(widget.meetingId);
-    final a = await db.absentFor(widget.meetingId);
-    if (!mounted) return;
-    setState(() {
-      _meeting = m;
-      _present = p;
-      _absent = a;
-    });
-  }
+  bool get _canEdit => Session.instance.current?.isCoordinator ?? false;
 
   Future<void> _scan() async {
     await Navigator.push(
         context, MaterialPageRoute(builder: (_) => ScanScreen(meeting: _meeting!)));
-    _load();
   }
 
   Future<void> _manual() async {
@@ -81,7 +70,6 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       MarkOutcome.unknown => 'Code ${r.code} is not registered',
     };
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-    _load();
   }
 
   Future<void> _markAbsentAsPresent(Faculty f) async {
@@ -89,7 +77,6 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
         content: Text('${f.name} marked ${r.outcome == MarkOutcome.late ? 'Late' : 'Present'}')));
-    _load();
   }
 
   Future<void> _remove(AttendanceEntry e) async {
@@ -106,7 +93,6 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     );
     if (ok != true) return;
     await AppDb.instance.removeAttendance(widget.meetingId, e.code);
-    _load();
   }
 
   Future<void> _export() async {
@@ -142,7 +128,6 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     final m = await showMeetingForm(context, existing: _meeting);
     if (m == null) return;
     await AppDb.instance.saveMeeting(m);
-    _load();
   }
 
   Future<void> _delete() async {
@@ -158,16 +143,42 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
       ),
     );
     if (ok != true) return;
-    await AppDb.instance.deleteMeeting(widget.meetingId);
     if (mounted) Navigator.pop(context);
+    await AppDb.instance.deleteMeeting(widget.meetingId);
   }
 
   @override
   Widget build(BuildContext context) {
-    final m = _meeting;
-    if (m == null) {
-      return const Scaffold(body: Center(child: CircularProgressIndicator()));
-    }
+    return StreamBuilder<Meeting?>(
+      stream: _meetingStream,
+      builder: (context, ms) => StreamBuilder<List<AttendanceEntry>>(
+        stream: _attStream,
+        builder: (context, as) => StreamBuilder<List<Faculty>>(
+          stream: _facStream,
+          builder: (context, fs) {
+            final err = ms.error ?? as.error ?? fs.error;
+            if (err != null) {
+              return Scaffold(appBar: AppBar(), body: Center(child: Text('Could not load: $err')));
+            }
+            if (ms.connectionState == ConnectionState.active && ms.data == null) {
+              return Scaffold(appBar: AppBar(), body: const Center(child: Text('This meeting was deleted.')));
+            }
+            if (ms.data == null || !as.hasData || !fs.hasData) {
+              return const Scaffold(body: Center(child: CircularProgressIndicator()));
+            }
+            final faculty = {for (final f in fs.data!) f.code: f};
+            _meeting = ms.data;
+            _present = [for (final e in as.data!) e.withFaculty(faculty[e.code])];
+            final marked = {for (final e in _present) e.code};
+            _absent = [for (final f in fs.data!) if (!marked.contains(f.code)) f];
+            return _buildScreen(context, _meeting!);
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _buildScreen(BuildContext context, Meeting m) {
     final presentN = _present.where((e) => e.status == 'Present').length;
     final lateN = _present.where((e) => e.status == 'Late').length;
     final timeFmt = DateFormat('h:mm a');
@@ -177,23 +188,24 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
         title: Text(m.title),
         actions: [
           IconButton(onPressed: _export, icon: const Icon(Icons.share), tooltip: 'Export CSV'),
-          PopupMenuButton<String>(
-            onSelected: (v) => v == 'edit' ? _edit() : _delete(),
-            itemBuilder: (_) => const [
-              PopupMenuItem(value: 'edit', child: Text('Edit meeting')),
-              PopupMenuItem(value: 'delete', child: Text('Delete meeting')),
-            ],
-          ),
+          if (_canEdit)
+            PopupMenuButton<String>(
+              onSelected: (v) => v == 'edit' ? _edit() : _delete(),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'edit', child: Text('Edit meeting')),
+                PopupMenuItem(value: 'delete', child: Text('Delete meeting')),
+              ],
+            ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _scan,
-        icon: const Icon(Icons.qr_code_scanner),
-        label: const Text('Scan ID cards'),
-      ),
-      body: RefreshIndicator(
-        onRefresh: _load,
-        child: ListView(
+      floatingActionButton: _canEdit
+          ? FloatingActionButton.extended(
+              onPressed: _scan,
+              icon: const Icon(Icons.qr_code_scanner),
+              label: const Text('Scan ID cards'),
+            )
+          : null,
+      body: ListView(
           padding: const EdgeInsets.only(bottom: 96),
           children: [
             Padding(
@@ -226,11 +238,12 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     onSelectionChanged: (s) => setState(() => _showAbsent = s.first),
                   ),
                 ),
-                IconButton(
-                  onPressed: _manual,
-                  icon: const Icon(Icons.keyboard),
-                  tooltip: 'Enter code manually',
-                ),
+                if (_canEdit)
+                  IconButton(
+                    onPressed: _manual,
+                    icon: const Icon(Icons.keyboard),
+                    tooltip: 'Enter code manually',
+                  ),
               ]),
             ),
             const SizedBox(height: 8),
@@ -244,19 +257,21 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                     subtitle: Text('${e.code}  •  ${e.department}'),
                     trailing: Text('${timeFmt.format(e.time)}\n${e.method}',
                         textAlign: TextAlign.right),
-                    onLongPress: () => _remove(e),
+                    onLongPress: _canEdit ? () => _remove(e) : null,
                   ))
             else
               ..._absent.map((f) => ListTile(
                     leading: const Icon(Icons.cancel, color: Colors.red),
                     title: Text(f.name),
                     subtitle: Text('${f.code}  •  ${f.department}'),
-                    trailing: TextButton(
-                      onPressed: () => _markAbsentAsPresent(f),
-                      child: const Text('Mark'),
-                    ),
+                    trailing: _canEdit
+                        ? TextButton(
+                            onPressed: () => _markAbsentAsPresent(f),
+                            child: const Text('Mark'),
+                          )
+                        : null,
                   )),
-            if (!_showAbsent && _present.isNotEmpty)
+            if (_canEdit && !_showAbsent && _present.isNotEmpty)
               const Padding(
                 padding: EdgeInsets.all(16),
                 child: Text('Tip: long-press an entry to remove it.',
@@ -264,7 +279,6 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ),
           ],
         ),
-      ),
     );
   }
 }
