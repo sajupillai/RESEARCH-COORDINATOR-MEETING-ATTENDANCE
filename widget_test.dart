@@ -41,6 +41,16 @@ void main() {
     expect(e.toMap()['startMs'], m.toMap()['startMs']);
   });
 
+  test('funding call days left and open/closed', () {
+    final n = DateTime.now();
+    final soon = FundingCall(agency: 'DST', title: 'X', deadline: DateTime(n.year, n.month, n.day + 3, 23, 59));
+    expect(soon.daysLeft, 3);
+    expect(soon.isOpen, isTrue);
+    final past = FundingCall(agency: 'DST', title: 'Y', deadline: n.subtract(const Duration(days: 2)));
+    expect(past.isOpen, isFalse);
+    expect(soon.toMap()['agency'], 'DST');
+  });
+
   test('departments list is sorted and distinct', () {
     final list = [
       const Faculty(code: 'A', name: 'a', department: 'ECE'),

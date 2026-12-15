@@ -25,6 +25,9 @@ phone and upload automatically when the connection returns.
 - **Geotagged meeting photos**: coordinators take a photo during the meeting; date, time, address and GPS position
   are stamped on it. Open in Google Maps or share from the photo screen
 - **Faculty photos** (take a photo of the ID card photo, or pick from the gallery), shown when the card is scanned
+- **Funding calls** (Funding tab): coordinators add grant calls (ANRF/SERB, DST, DBT, ...) with deadline, amount,
+  link and eligibility notes; days-left countdown; faculty tap **I'm applying**; reminders 7 days before for everyone,
+  and 1 day before and on the deadline morning for applicants; share a call to WhatsApp
 - **Attendance history**: each faculty member's meetings with Present / Late / Absent, totals and %
   (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)
 - **Faculty list**: add one at a time, or paste a whole list from Excel (`Code, Name, Department, Phone`)

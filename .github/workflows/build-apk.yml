@@ -23,7 +23,7 @@ jobs:
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
                    login_screen.dart account_screen.dart history_screen.dart \
                    dashboard_tab.dart dept_filter.dart photo_widgets.dart \
-                   notifications_screen.dart geo_photo.dart; do
+                   notifications_screen.dart geo_photo.dart funding_tab.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/

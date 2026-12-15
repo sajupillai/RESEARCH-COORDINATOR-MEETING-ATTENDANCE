@@ -19,6 +19,7 @@ import 'qr_parser.dart';
 //   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty'), reminders
 //   photos/{id}       code, data (small JPEG, base64), updatedMs
 //   meetingPhotos/{id} meetingId, data (geotagged JPEG), lat, lng, accuracy, address, takenMs, byName
+//   fundingCalls/{id} agency, title, deadlineMs, link, amount, notes, applying{uid:{name,code,ms}}, createdMs, updatedMs
 //   config/app        firstCoordinator (set once, by the very first account)
 
 /// Firestore document ids cannot contain "/", but faculty codes can (e.g. KCE/123).
@@ -454,6 +455,33 @@ class AppDb {
     await _commit(_meetingPhotos.doc(id).delete());
   }
 
+  // ---------------- Funding calls ----------------
+
+  CollectionReference<Map<String, dynamic>> get _calls => _fs.collection('fundingCalls');
+
+  /// All calls, nearest deadline first.
+  Stream<List<FundingCall>> fundingCallsStream() => _calls.snapshots().map(
+      (s) => s.docs.map(FundingCall.fromDoc).toList()..sort((a, b) => a.deadline.compareTo(b.deadline)));
+
+  Future<void> saveFundingCall(FundingCall c) async {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (c.id == null) {
+      await _commit(_calls.doc().set({...c.toMap(), 'applying': <String, Object?>{}, 'createdMs': now, 'updatedMs': now}));
+    } else {
+      await _commit(_calls.doc(c.id).update({...c.toMap(), 'updatedMs': now}));
+    }
+  }
+
+  Future<void> deleteFundingCall(String id) => _commit(_calls.doc(id).delete());
+
+  /// Marks (or unmarks) the user as applying to a call.
+  Future<void> setApplying(String callId, String uid, {required bool on, String name = '', String code = ''}) =>
+      _commit(_calls.doc(callId).update({
+        'applying.$uid': on
+            ? {'name': name, 'code': code, 'ms': DateTime.now().millisecondsSinceEpoch}
+            : FieldValue.delete(),
+      }));
+
   /// Every meeting, newest first, with this faculty member's status in it.
   Future<List<HistoryRow>> historyFor(String code) async {
     final c = normalizeCode(code);
@@ -538,3 +566,102 @@ class MeetingPhoto {
     );
   }
 }
+
+/// A research funding call (grant scheme) with a submission deadline.
+class FundingCall {
+  final String? id;
+  final String agency; // ANRF (SERB), DST, DBT, ...
+  final String title;
+  final DateTime deadline;
+  final String link;
+  final String amount; // free text, e.g. "Up to Rs 60 lakh / 3 years"
+  final String notes; // eligibility, internal deadline, documents needed
+  final Map<String, Applicant> applying; // uid -> applicant
+  final int createdMs;
+
+  const FundingCall({
+    this.id,
+    required this.agency,
+    required this.title,
+    required this.deadline,
+    this.link = '',
+    this.amount = '',
+    this.notes = '',
+    this.applying = const {},
+    this.createdMs = 0,
+  });
+
+  bool get isOpen => !deadline.isBefore(DateTime.now());
+
+  /// Whole days left until the deadline date (0 = today, negative = closed).
+  int get daysLeft {
+    final n = DateTime.now();
+    final today = DateTime(n.year, n.month, n.day);
+    final d = DateTime(deadline.year, deadline.month, deadline.day);
+    return d.difference(today).inDays;
+  }
+
+  Map<String, Object?> toMap() => {
+        'agency': agency,
+        'title': title,
+        'deadlineMs': deadline.millisecondsSinceEpoch,
+        'link': link,
+        'amount': amount,
+        'notes': notes,
+      };
+
+  factory FundingCall.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const {};
+    final apps = <String, Applicant>{};
+    final raw = m['applying'];
+    if (raw is Map) {
+      raw.forEach((k, v) {
+        if (v is Map) {
+          apps[k.toString()] = Applicant(
+            (v['name'] as String?) ?? '',
+            (v['code'] as String?) ?? '',
+            DateTime.fromMillisecondsSinceEpoch((v['ms'] as num?)?.toInt() ?? 0),
+          );
+        }
+      });
+    }
+    return FundingCall(
+      id: d.id,
+      agency: (m['agency'] as String?) ?? '',
+      title: (m['title'] as String?) ?? '',
+      deadline: DateTime.fromMillisecondsSinceEpoch((m['deadlineMs'] as num?)?.toInt() ?? 0),
+      link: (m['link'] as String?) ?? '',
+      amount: (m['amount'] as String?) ?? '',
+      notes: (m['notes'] as String?) ?? '',
+      applying: apps,
+      createdMs: (m['createdMs'] as num?)?.toInt() ?? 0,
+    );
+  }
+}
+
+class Applicant {
+  final String name;
+  final String code;
+  final DateTime since;
+  const Applicant(this.name, this.code, this.since);
+}
+
+/// Common Indian research funding agencies (suggestions in the form).
+const kFundingAgencies = [
+  'ANRF (SERB)',
+  'DST',
+  'DBT',
+  'ICMR',
+  'CSIR',
+  'ICSSR',
+  'AICTE',
+  'UGC',
+  'MeitY',
+  'DRDO',
+  'ISRO',
+  'MoE',
+  'TNSCST',
+  'Industry / CSR',
+  'International',
+  'Other',
+];

@@ -5,7 +5,7 @@ import 'db.dart';
 import 'qr_parser.dart';
 import 'session.dart';
 
-enum NoticeKind { upcoming, minutes, absent, lowAttendance, newMeeting }
+enum NoticeKind { upcoming, minutes, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline }
 
 /// One item in the 🔔 notifications list.
 class Notice {
@@ -15,8 +15,9 @@ class Notice {
   final DateTime time; // used for "new" (unread) and for sorting
   final String? meetingId;
   final String? facultyCode;
+  final String? callId;
 
-  const Notice(this.kind, this.title, this.body, this.time, {this.meetingId, this.facultyCode});
+  const Notice(this.kind, this.title, this.body, this.time, {this.meetingId, this.facultyCode, this.callId});
 }
 
 /// Builds the notifications list from the meetings and the user's own
@@ -27,6 +28,7 @@ class NoticeCenter {
 
   final ValueNotifier<List<Notice>> notices = ValueNotifier(const []);
   List<Meeting> _meetings = const [];
+  List<FundingCall> _calls = const [];
   bool _busy = false;
   bool _again = false;
 
@@ -51,6 +53,12 @@ class NoticeCenter {
   }
 
   Future<void> refresh() => update(_meetings);
+
+  /// Called whenever the funding-call list changes.
+  Future<void> updateCalls(List<FundingCall> calls) {
+    _calls = calls;
+    return update(_meetings);
+  }
 
   int unreadCount(int seenMs) => notices.value.where((n) => n.time.millisecondsSinceEpoch > seenMs).length;
 
@@ -89,6 +97,29 @@ class NoticeCenter {
       }
     }
 
+    // Funding calls: new ones (last 14 days) and deadlines within 14 days.
+    final uid = user?.uid ?? '';
+    final dl = DateFormat('EEE d MMM, h:mm a');
+    for (final c in _calls) {
+      if (!c.isOpen) continue;
+      final name = c.agency.isEmpty ? c.title : '${c.agency}: ${c.title}';
+      final created = c.createdMs > 0 ? DateTime.fromMillisecondsSinceEpoch(c.createdMs) : null;
+      final left = c.daysLeft;
+      if (left <= 14) {
+        final when = left == 0 ? 'today' : (left == 1 ? 'tomorrow' : 'in $left days');
+        final mine = c.applying.containsKey(uid) ? ' (you are applying)' : '';
+        // "New" when it enters the last 14, 7 and 1 days.
+        final step = left <= 1 ? 1 : (left <= 7 ? 7 : 14);
+        final t = DateTime(c.deadline.year, c.deadline.month, c.deadline.day).subtract(Duration(days: step));
+        out.add(Notice(NoticeKind.fundingDeadline, 'Funding deadline $when$mine', '$name\nCloses ${dl.format(c.deadline)}',
+            created != null && created.isAfter(t) ? created : t,
+            callId: c.id));
+      } else if (created != null && now.difference(created).inDays <= 14) {
+        out.add(Notice(NoticeKind.fundingNew, 'New funding call', '$name\nCloses ${dl.format(c.deadline)}', created,
+            callId: c.id));
+      }
+    }
+
     // The user's own absences (last 30 days) and attendance %.
     final code = normalizeCode(user?.facultyCode ?? '');
     if (code.isNotEmpty) {
@@ -119,7 +150,7 @@ class NoticeCenter {
     final list = [
       for (final n in out)
         n.time.isAfter(now)
-            ? Notice(n.kind, n.title, n.body, now, meetingId: n.meetingId, facultyCode: n.facultyCode)
+            ? Notice(n.kind, n.title, n.body, now, meetingId: n.meetingId, facultyCode: n.facultyCode, callId: n.callId)
             : n,
     ]..sort((a, b) => b.time.compareTo(a.time));
     return list;

@@ -59,6 +59,16 @@ service cloud.firestore {
       allow write: if isCoordinator();
     }
 
+    // Funding calls: coordinators manage them; anyone can mark only
+    // themselves as "applying".
+    match /fundingCalls/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isCoordinator();
+      allow update: if isCoordinator() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applying'])
+        && request.resource.data.applying.diff(resource.data.applying).affectedKeys().hasOnly([request.auth.uid]));
+    }
+
     // Geotagged meeting photos: everyone reads, coordinators add/remove.
     match /meetingPhotos/{id} {
       allow read: if signedIn();

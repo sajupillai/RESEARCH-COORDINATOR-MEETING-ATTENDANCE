@@ -5,8 +5,9 @@ import 'package:timezone/data/latest.dart' as tzdata;
 import 'package:timezone/timezone.dart' as tz;
 
 import 'db.dart';
+import 'session.dart';
 
-/// Meeting reminders, scheduled on this phone:
+/// Meeting and funding-deadline reminders, scheduled on this phone:
 ///   - the day before, at the same time as the meeting
 ///   - 1 hour before the meeting
 ///
@@ -22,6 +23,7 @@ class Reminders {
   bool enabled = true;
   String _lastKey = '';
   List<Meeting> _meetings = const [];
+  List<FundingCall> _calls = const [];
   bool _asked = false;
 
   static const _details = NotificationDetails(
@@ -61,18 +63,34 @@ class Reminders {
     } catch (_) {}
   }
 
-  /// Replaces all scheduled reminders with ones for the upcoming meetings.
-  Future<void> sync(List<Meeting> meetings) async {
+  /// Called when the meeting list changes.
+  Future<void> sync(List<Meeting> meetings) {
     _meetings = meetings;
+    return _resync();
+  }
+
+  /// Called when the funding-call list changes.
+  Future<void> syncCalls(List<FundingCall> calls) {
+    _calls = calls;
+    return _resync();
+  }
+
+  /// Replaces all scheduled reminders: upcoming meetings and funding deadlines.
+  Future<void> _resync() async {
     await init();
     if (!_ready) return;
     final now = DateTime.now();
-    final upcoming = meetings.where((m) => m.start.isAfter(now)).toList()
+    final upcoming = _meetings.where((m) => m.start.isAfter(now)).toList()
       ..sort((a, b) => a.start.compareTo(b.start));
     final next = enabled ? upcoming.take(20).toList() : <Meeting>[];
+    final uid = Session.instance.current?.uid ?? '';
+    final calls = enabled ? _calls.where((c) => c.deadline.isAfter(now)).take(30).toList() : <FundingCall>[];
 
     // Skip the work if nothing relevant changed since last time.
-    final key = next.map((m) => '${m.id}|${m.title}|${m.venue}|${m.start.millisecondsSinceEpoch}').join(';');
+    final key = [
+      ...next.map((m) => 'm${m.id}|${m.title}|${m.venue}|${m.start.millisecondsSinceEpoch}'),
+      ...calls.map((c) => 'c${c.id}|${c.title}|${c.deadline.millisecondsSinceEpoch}|${c.applying.containsKey(uid)}'),
+    ].join(';');
     if (key == _lastKey) return;
     _lastKey = key;
 
@@ -91,6 +109,32 @@ class Reminders {
         id++;
         if (hourBefore.isAfter(now)) {
           await _schedule(id, hourBefore, 'In 1 hour: ${m.title}', 'Starts at ${time.format(m.start)}$where');
+        }
+        id++;
+      }
+
+      // Funding deadlines: 7 days before for everyone; 1 day before and on the
+      // morning of the deadline for people applying (and coordinators).
+      final isCoord = Session.instance.current?.isCoordinator ?? false;
+      final date = DateFormat('EEE d MMM, h:mm a');
+      id = 1000;
+      for (final c in calls) {
+        final close = isCoord || c.applying.containsKey(uid);
+        final name = c.agency.isEmpty ? c.title : '${c.agency}: ${c.title}';
+        DateTime at9(DateTime d) => DateTime(d.year, d.month, d.day, 9);
+        final week = at9(c.deadline.subtract(const Duration(days: 7)));
+        final dayB = at9(c.deadline.subtract(const Duration(days: 1)));
+        final same = at9(c.deadline);
+        if (week.isAfter(now)) {
+          await _schedule(id, week, 'Funding deadline in 7 days', '$name\nCloses ${date.format(c.deadline)}');
+        }
+        id++;
+        if (close && dayB.isAfter(now)) {
+          await _schedule(id, dayB, 'Funding deadline tomorrow', '$name\nCloses ${date.format(c.deadline)}');
+        }
+        id++;
+        if (close && same.isAfter(now) && same.isBefore(c.deadline)) {
+          await _schedule(id, same, 'Funding deadline today', '$name\nCloses at ${time.format(c.deadline)}');
         }
         id++;
       }
@@ -118,6 +162,6 @@ class Reminders {
     if (on == enabled && _lastKey.isNotEmpty) return;
     enabled = on;
     _lastKey = '-';
-    await sync(_meetings);
+    await _resync();
   }
 }

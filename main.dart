@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
@@ -6,7 +8,9 @@ import 'notices.dart';
 import 'reminders.dart';
 import 'screens/account_screen.dart';
 import 'screens/dashboard_tab.dart';
+import 'db.dart';
 import 'screens/faculty_tab.dart';
+import 'screens/funding_tab.dart';
 import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
@@ -97,10 +101,23 @@ class _HomeScreenState extends State<HomeScreen> {
   final _historyKey = GlobalKey<HistoryScreenState>();
   final _dashboardKey = GlobalKey<DashboardTabState>();
 
+  StreamSubscription<List<FundingCall>>? _callsSub;
+
   @override
   void initState() {
     super.initState();
     Reminders.instance.setEnabled(widget.user.reminders);
+    // Funding deadlines: phone reminders and the 🔔 list.
+    _callsSub = AppDb.instance.fundingCallsStream().listen((calls) {
+      Reminders.instance.syncCalls(calls);
+      NoticeCenter.instance.updateCalls(calls);
+    }, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _callsSub?.cancel();
+    super.dispose();
   }
 
   @override
@@ -117,8 +134,8 @@ class _HomeScreenState extends State<HomeScreen> {
     final u = widget.user;
     const account = [NotificationBell(), AccountButton(), SizedBox(width: 8)];
 
-    // Coordinators: Meetings, Faculty, Dashboard, Reports.
-    // Faculty: Meetings (view only), Dashboard, Reports, My attendance.
+    // Coordinators: Meetings, Faculty, Funding, Dashboard, Reports.
+    // Faculty: Meetings (view only), Funding, Dashboard, Reports, My attendance.
     final tabs = <(Widget, NavigationDestination)>[
       (
         const MeetingsTab(),
@@ -129,6 +146,10 @@ class _HomeScreenState extends State<HomeScreen> {
           const FacultyTab(),
           const NavigationDestination(icon: Icon(Icons.badge), label: 'Faculty'),
         ),
+      (
+        const FundingTab(),
+        const NavigationDestination(icon: Icon(Icons.campaign_outlined), label: 'Funding'),
+      ),
       (
         DashboardTab(key: _dashboardKey),
         const NavigationDestination(icon: Icon(Icons.insights), label: 'Dashboard'),

@@ -3,6 +3,7 @@ import 'package:intl/intl.dart';
 
 import '../notices.dart';
 import '../session.dart';
+import 'funding_tab.dart';
 import 'history_screen.dart';
 import 'meeting_detail_screen.dart';
 
@@ -55,6 +56,8 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         NoticeKind.minutes => (Icons.description, Colors.teal),
         NoticeKind.absent => (Icons.cancel, Colors.red),
         NoticeKind.lowAttendance => (Icons.warning_amber, Colors.orange),
+        NoticeKind.fundingNew => (Icons.campaign, Colors.purple),
+        NoticeKind.fundingDeadline => (Icons.hourglass_bottom, Colors.deepOrange),
       };
 
   String _ago(DateTime t) {
@@ -80,7 +83,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   Icon(Icons.notifications_none, size: 56, color: Colors.grey),
                   SizedBox(height: 12),
-                  Text('No notifications.\nUpcoming meetings, new minutes and absences appear here.',
+                  Text('No notifications.\nUpcoming meetings, new minutes, absences and funding deadlines appear here.',
                       textAlign: TextAlign.center),
                 ]),
               ),
@@ -114,7 +117,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
                       ),
                   ]),
-                  onTap: n.meetingId != null
+                  onTap: n.callId != null
+                      ? () => Navigator.push(
+                          context, MaterialPageRoute(builder: (_) => FundingCallScreen(callId: n.callId!)))
+                      : n.meetingId != null
                       ? () => Navigator.push(
                           context, MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: n.meetingId!)))
                       : n.facultyCode != null
