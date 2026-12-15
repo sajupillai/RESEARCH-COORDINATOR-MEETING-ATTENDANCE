@@ -229,7 +229,7 @@ class _FacultyFormState extends State<_FacultyForm> {
               controller: _code,
               enabled: !editing, // code is the key; delete & re-add to change it
               textCapitalization: TextCapitalization.characters,
-              decoration: const InputDecoration(labelText: 'Faculty code (as on ID card QR)'),
+              decoration: const InputDecoration(labelText: 'Faculty code (as on ID card barcode)'),
               validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
             ),
             TextFormField(

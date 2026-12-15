@@ -1,6 +1,6 @@
-# RC Meeting Attendance (Faculty ID card QR)
+# RC Meeting Attendance (Faculty ID card barcode / QR)
 
-An Android app for Research Coordinator meetings. The coordinator scans the QR code on each
+An Android app for Research Coordinator meetings. The coordinator scans the barcode or QR code on each
 faculty member's college ID card. The app reads the **faculty code**, looks it up in the faculty list,
 and marks the person **Present** or **Late**.
 
@@ -19,7 +19,7 @@ phone and upload automatically when the connection returns.
   (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)
 - **Faculty list**: add one at a time, or paste a whole list from Excel (`Code, Name, Department, Phone`)
 - **Meetings**: title, venue, date and time, and a "late after N minutes" rule
-- **Continuous QR scanning**: green for Present, orange for Late, grey for Already marked, red for Not registered
+- **Continuous scanning** of ID card barcodes (Code 128, Code 39, EAN, ...) and QR codes: green for Present, orange for Late, grey for Already marked, red for Not registered
   - Unknown code: add the faculty member on the spot and mark them
   - Duplicate scans are blocked (one entry per faculty per meeting)
   - Torch and front/back camera switch
@@ -77,7 +77,7 @@ flutter build apk      # makes build/app/outputs/flutter-apk/app-release.apk
    ```
    The codes must match what is inside the ID card QR.
 2. **Meetings tab → New meeting**, then **Scan ID cards**.
-3. Scan one card first and check the **QR text** line on the scan screen.
+3. Scan one card first and check the **Code read** line on the scan screen.
 
 ## If your ID card QR has a different format
 `lib/qr_parser.dart` already handles a plain code, a URL (`?code=…`, `?id=…`, or the last path part),

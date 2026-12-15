@@ -27,7 +27,21 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   final MobileScannerController _controller = MobileScannerController(
     autoStart: false,
     detectionSpeed: DetectionSpeed.normal,
-    formats: const [BarcodeFormat.qrCode],
+    // ID cards: QR codes and the usual 1-D barcodes (Code 128, Code 39, EAN...).
+    formats: const [
+      BarcodeFormat.qrCode,
+      BarcodeFormat.code128,
+      BarcodeFormat.code39,
+      BarcodeFormat.code93,
+      BarcodeFormat.codabar,
+      BarcodeFormat.ean13,
+      BarcodeFormat.ean8,
+      BarcodeFormat.itf,
+      BarcodeFormat.upcA,
+      BarcodeFormat.upcE,
+      BarcodeFormat.dataMatrix,
+      BarcodeFormat.pdf417,
+    ],
   );
   StreamSubscription<BarcodeCapture>? _sub;
   StreamSubscription<List<AttendanceEntry>>? _countSub;
@@ -234,8 +248,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
             IgnorePointer(
               child: Center(
                 child: Container(
-                  width: 240,
-                  height: 240,
+                  width: 300,
+                  height: 200,
                   decoration: BoxDecoration(
                     border: Border.all(color: Colors.white, width: 3),
                     borderRadius: BorderRadius.circular(16),
@@ -248,7 +262,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
               right: 0,
               bottom: 16,
               child: IgnorePointer(
-                child: Text('Hold the ID card QR inside the box',
+                child: Text('Hold the ID card barcode or QR inside the box',
                     textAlign: TextAlign.center,
                     style: TextStyle(color: Colors.white, fontSize: 16, shadows: [Shadow(blurRadius: 4)])),
               ),
@@ -298,7 +312,7 @@ class _ResultPanel extends StatelessWidget {
               '${r.faculty != null && r.faculty!.department.isNotEmpty ? '   •   ${r.faculty!.department}' : ''}'),
           if (t.isNotEmpty) Text(r.outcome == MarkOutcome.duplicate ? 'First scanned at $t' : 'Time: $t'),
           const SizedBox(height: 6),
-          Text('QR text: $raw',
+          Text('Code read: $raw',
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(fontSize: 12, color: Colors.grey)),
