@@ -67,6 +67,15 @@ jobs:
           sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(36, flutter.compileSdkVersion)|' $G
           sed -i 's|minSdk = flutter.minSdkVersion|minSdk = maxOf(24, flutter.minSdkVersion)|' $G
           cat $G
+          # Android lint crashes on the Firebase plugins with this toolchain
+          # (lintVitalAnalyzeRelease NoSuchMethodError). Skip it; it is only a check.
+          R=android/build.gradle.kts
+          grep -q 'lintVital' $R || cat >> $R <<'EOF'
+
+          subprojects {
+              tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
+          }
+          EOF
 
       - run: flutter pub get
       - run: flutter test
