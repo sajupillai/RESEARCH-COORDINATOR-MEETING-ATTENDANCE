@@ -17,12 +17,13 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart session.dart reminders.dart qr_parser.dart csv_utils.dart; do
+          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
                    login_screen.dart account_screen.dart history_screen.dart \
-                   dashboard_tab.dart dept_filter.dart photo_widgets.dart; do
+                   dashboard_tab.dart dept_filter.dart photo_widgets.dart \
+                   notifications_screen.dart geo_photo.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/
@@ -85,12 +86,29 @@ jobs:
           s = s.replace('</application>', r, 1)
           open(p, 'w').write(s)
           PY
-          # Keep the launcher icon (used as the notification icon) in release builds.
-          mkdir -p android/app/src/main/res/raw
-          cat > android/app/src/main/res/raw/keep.xml <<'XML'
-          <?xml version="1.0" encoding="utf-8"?>
-          <resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@mipmap/ic_launcher" />
-          XML
+          # Extra Android resources from this repo: notification icon, keep rules.
+          cp -r android_res/. android/app/src/main/res/
+          # Location (geotagged meeting photos).
+          for P in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+            grep -q "android.permission.$P" $M || \
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$P\" />\n    <application|" $M
+          done
+          # Let the app open links (Google Maps, documents) on Android 11+.
+          grep -q 'android.intent.action.VIEW' $M || python3 - "$M" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          q = '''<queries>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="https" />
+                  </intent>'''
+          if '<queries>' in s:
+              s = s.replace('<queries>', q, 1)
+          else:
+              s = s.replace('</manifest>', q + '\n    </queries>\n</manifest>', 1)
+          open(p, 'w').write(s)
+          PY
           cat $M
 
       - name: Raise Android SDK versions if needed

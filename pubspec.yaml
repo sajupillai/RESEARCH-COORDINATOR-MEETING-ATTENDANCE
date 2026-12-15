@@ -16,6 +16,10 @@ dependencies:
   flutter_local_notifications: ^23.2.0  # Meeting reminders on the phone
   timezone: ^0.11.0          # Times for scheduled reminders
   image_picker: ^1.2.4       # Faculty photos (camera or gallery)
+  geolocator: ^14.2.0        # GPS position for geotagged meeting photos
+  geocoding: ^5.1.0          # Address from the GPS position
+  image: ^4.9.1              # Stamps date, time and place on the photo
+  url_launcher: ^6.3.3       # Open Google Maps and document links
   path_provider: ^2.1.5
   share_plus: ^10.1.4        # Share exported CSV via WhatsApp / Gmail / Drive
   intl: ^0.20.2              # Date formatting

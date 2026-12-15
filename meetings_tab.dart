@@ -4,9 +4,11 @@ import 'package:intl/intl.dart';
 import 'dart:async';
 
 import '../db.dart';
+import '../notices.dart';
 import '../reminders.dart';
 import '../session.dart';
 import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
 
 class MeetingsTab extends StatefulWidget {
@@ -23,8 +25,11 @@ class MeetingsTabState extends State<MeetingsTab> {
   @override
   void initState() {
     super.initState();
-    // Keep this phone's meeting reminders in step with the meeting list.
-    _reminderSub = AppDb.instance.meetingsStream().listen(Reminders.instance.sync, onError: (Object _) {});
+    // Keep this phone's reminders and the 🔔 list in step with the meeting list.
+    _reminderSub = AppDb.instance.meetingsStream().listen((list) {
+      Reminders.instance.sync(list);
+      NoticeCenter.instance.update(list);
+    }, onError: (Object _) {});
   }
 
   @override
@@ -49,7 +54,7 @@ class MeetingsTabState extends State<MeetingsTab> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('RC Meetings'),
-        actions: const [AccountButton(), SizedBox(width: 8)],
+        actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
       floatingActionButton: canEdit
           ? FloatingActionButton.extended(

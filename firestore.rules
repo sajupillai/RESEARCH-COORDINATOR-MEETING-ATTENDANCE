@@ -59,6 +59,13 @@ service cloud.firestore {
       allow write: if isCoordinator();
     }
 
+    // Geotagged meeting photos: everyone reads, coordinators add/remove.
+    match /meetingPhotos/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isCoordinator();
+      allow update: if false;
+    }
+
     // Faculty photos: coordinators set anyone's; faculty can set their own.
     function myCode() {
       return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;

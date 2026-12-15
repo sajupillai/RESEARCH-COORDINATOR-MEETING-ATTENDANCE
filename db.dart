@@ -18,6 +18,7 @@ import 'qr_parser.dart';
 //   attendance/{id}   meetingId, facultyCode, name, department, scanMs, status, method
 //   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty'), reminders
 //   photos/{id}       code, data (small JPEG, base64), updatedMs
+//   meetingPhotos/{id} meetingId, data (geotagged JPEG), lat, lng, accuracy, address, takenMs, byName
 //   config/app        firstCoordinator (set once, by the very first account)
 
 /// Firestore document ids cannot contain "/", but faculty codes can (e.g. KCE/123).
@@ -67,6 +68,8 @@ class Meeting {
   final String agenda; // shared before the meeting
   final String minutes; // written after the meeting
   final String link; // optional link to a PDF / Drive file (agenda or minutes)
+  final int createdMs;
+  final int updatedMs;
 
   const Meeting({
     this.id,
@@ -78,6 +81,8 @@ class Meeting {
     this.agenda = '',
     this.minutes = '',
     this.link = '',
+    this.createdMs = 0,
+    this.updatedMs = 0,
   });
 
   Meeting copyWith({String? agenda, String? minutes, String? link}) => Meeting(
@@ -90,6 +95,8 @@ class Meeting {
         agenda: agenda ?? this.agenda,
         minutes: minutes ?? this.minutes,
         link: link ?? this.link,
+        createdMs: createdMs,
+        updatedMs: updatedMs,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -116,6 +123,8 @@ class Meeting {
       agenda: (m['agenda'] as String?) ?? '',
       minutes: (m['minutes'] as String?) ?? '',
       link: (m['link'] as String?) ?? '',
+      createdMs: (m['createdMs'] as num?)?.toInt() ?? 0,
+      updatedMs: (m['updatedMs'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -283,16 +292,22 @@ class AppDb {
   Future<String> saveMeeting(Meeting m) async {
     if (m.id == null) {
       final ref = _meetings.doc();
-      await _commit(ref.set({...m.toMap(), 'presentCount': 0}));
+      final now = DateTime.now().millisecondsSinceEpoch;
+      await _commit(ref.set({...m.toMap(), 'presentCount': 0, 'createdMs': now, 'updatedMs': now}));
       return ref.id;
     }
-    await _commit(_meetings.doc(m.id).update(m.toMap()));
+    await _commit(_meetings.doc(m.id).update({...m.toMap(), 'updatedMs': DateTime.now().millisecondsSinceEpoch}));
     return m.id!;
   }
 
   Future<void> deleteMeeting(String id) async {
     final rows = await _attendance.where('meetingId', isEqualTo: id).get();
-    final refs = [for (final d in rows.docs) d.reference, _meetings.doc(id)];
+    final photos = await _meetingPhotos.where('meetingId', isEqualTo: id).get();
+    final refs = [
+      for (final d in rows.docs) d.reference,
+      for (final d in photos.docs) d.reference,
+      _meetings.doc(id),
+    ];
     for (var i = 0; i < refs.length; i += 400) {
       final batch = _fs.batch();
       for (final r in refs.skip(i).take(400)) {
@@ -422,6 +437,23 @@ class AppDb {
     await _commit(_photos.doc(docIdForCode(c)).delete());
   }
 
+  // ---------------- Geotagged meeting photos ----------------
+
+  CollectionReference<Map<String, dynamic>> get _meetingPhotos => _fs.collection('meetingPhotos');
+
+  Stream<List<MeetingPhoto>> meetingPhotosStream(String meetingId) => _meetingPhotos
+      .where('meetingId', isEqualTo: meetingId)
+      .snapshots()
+      .map((s) => s.docs.map(MeetingPhoto.fromDoc).toList()..sort((a, b) => a.taken.compareTo(b.taken)));
+
+  Future<void> addMeetingPhoto(MeetingPhoto p) async {
+    await _commit(_meetingPhotos.doc().set(p.toMap()));
+  }
+
+  Future<void> deleteMeetingPhoto(String id) async {
+    await _commit(_meetingPhotos.doc(id).delete());
+  }
+
   /// Every meeting, newest first, with this faculty member's status in it.
   Future<List<HistoryRow>> historyFor(String code) async {
     final c = normalizeCode(code);
@@ -447,3 +479,62 @@ class DashboardData {
 /// Sorted distinct departments of a faculty list.
 List<String> departmentsOf(Iterable<Faculty> list) =>
     ({for (final f in list) if (f.department.trim().isNotEmpty) f.department.trim()}.toList()..sort());
+
+/// A photo taken at a meeting, stamped with time, place and GPS position.
+class MeetingPhoto {
+  final String? id;
+  final String meetingId;
+  final Uint8List jpeg;
+  final double? lat;
+  final double? lng;
+  final double? accuracy; // metres
+  final String address;
+  final DateTime taken;
+  final String byName;
+
+  const MeetingPhoto({
+    this.id,
+    required this.meetingId,
+    required this.jpeg,
+    this.lat,
+    this.lng,
+    this.accuracy,
+    this.address = '',
+    required this.taken,
+    this.byName = '',
+  });
+
+  bool get hasLocation => lat != null && lng != null;
+
+  String get coordinates => hasLocation ? '${lat!.toStringAsFixed(6)}, ${lng!.toStringAsFixed(6)}' : '';
+
+  Uri? get mapsUrl => hasLocation
+      ? Uri.parse('https://www.google.com/maps/search/?api=1&query=${lat!.toStringAsFixed(6)},${lng!.toStringAsFixed(6)}')
+      : null;
+
+  Map<String, Object?> toMap() => {
+        'meetingId': meetingId,
+        'data': base64Encode(jpeg),
+        'lat': lat,
+        'lng': lng,
+        'accuracy': accuracy,
+        'address': address,
+        'takenMs': taken.millisecondsSinceEpoch,
+        'byName': byName,
+      };
+
+  factory MeetingPhoto.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
+    final m = d.data() ?? const {};
+    return MeetingPhoto(
+      id: d.id,
+      meetingId: (m['meetingId'] as String?) ?? '',
+      jpeg: base64Decode((m['data'] as String?) ?? ''),
+      lat: (m['lat'] as num?)?.toDouble(),
+      lng: (m['lng'] as num?)?.toDouble(),
+      accuracy: (m['accuracy'] as num?)?.toDouble(),
+      address: (m['address'] as String?) ?? '',
+      taken: DateTime.fromMillisecondsSinceEpoch((m['takenMs'] as num?)?.toInt() ?? 0),
+      byName: (m['byName'] as String?) ?? '',
+    );
+  }
+}

@@ -18,7 +18,12 @@ phone and upload automatically when the connection returns.
 - **Meeting reminders** on each phone: the day before and 1 hour before (profile icon → Meeting reminders on/off)
 - **Department filter** in Meetings, Reports, Faculty and Dashboard
 - **Agenda & minutes** for each meeting, plus a link to a PDF or Drive document
-- **Dashboard**: average attendance, monthly trend, department comparison, best/least attended meetings, faculty below 75%
+- **Interactive dashboard**: choose 3 months / 6 months / 1 year / all and a department; tap any card, month bar,
+  department or name to see the meetings and faculty behind the number
+- **🔔 Notifications**: bell with a count of new items (upcoming meetings, new minutes, your absences,
+  attendance below 75%); reminders show a bell icon in the phone's status bar
+- **Geotagged meeting photos**: coordinators take a photo during the meeting; date, time, address and GPS position
+  are stamped on it. Open in Google Maps or share from the photo screen
 - **Faculty photos** (take a photo of the ID card photo, or pick from the gallery), shown when the card is scanned
 - **Attendance history**: each faculty member's meetings with Present / Late / Absent, totals and %
   (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)

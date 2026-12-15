@@ -40,6 +40,7 @@ class AppUser {
   final String facultyCode;
   final String role; // coordinator | faculty
   final bool reminders; // meeting reminder notifications on this user's phones
+  final int noticesSeenMs; // when this user last opened the notifications list
 
   const AppUser({
     required this.uid,
@@ -48,6 +49,7 @@ class AppUser {
     required this.facultyCode,
     required this.role,
     this.reminders = true,
+    this.noticesSeenMs = 0,
   });
 
   bool get isCoordinator => role == 'coordinator';
@@ -61,6 +63,7 @@ class AppUser {
       facultyCode: (m['facultyCode'] as String?) ?? '',
       role: (m['role'] as String?) ?? 'faculty',
       reminders: (m['reminders'] as bool?) ?? true,
+      noticesSeenMs: (m['noticesSeenMs'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -120,6 +123,9 @@ class Session {
 
   Future<void> updateMyProfile({required String name, required String facultyCode}) =>
       users.doc(current!.uid).update({'name': name.trim(), 'facultyCode': normalizeCode(facultyCode)});
+
+  Future<void> markNoticesSeen() =>
+      users.doc(current!.uid).update({'noticesSeenMs': DateTime.now().millisecondsSinceEpoch});
 
   Future<void> setReminders(bool on) => users.doc(current!.uid).update({'reminders': on});
 

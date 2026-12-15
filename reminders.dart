@@ -42,7 +42,7 @@ class Reminders {
       tz.setLocalLocation(tz.getLocation('Asia/Kolkata'));
       await _plugin.initialize(
         settings: const InitializationSettings(
-          android: AndroidInitializationSettings('@mipmap/ic_launcher'),
+          android: AndroidInitializationSettings('ic_stat_rc') // white bell, res/drawable/ic_stat_rc.xml,
         ),
       );
       _ready = true;

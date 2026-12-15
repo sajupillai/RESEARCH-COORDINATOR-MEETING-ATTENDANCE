@@ -4,6 +4,7 @@ import '../csv_utils.dart';
 import '../db.dart';
 import '../qr_parser.dart';
 import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'dept_filter.dart';
 import 'photo_widgets.dart';
 import 'history_screen.dart';
@@ -105,7 +106,8 @@ class FacultyTabState extends State<FacultyTab> {
                   PopupMenuItem(value: 'export', child: Text('Export list')),
                 ],
               ),
-              const AccountButton(),
+              const NotificationBell(),
+          const AccountButton(),
               const SizedBox(width: 8),
             ],
           ),

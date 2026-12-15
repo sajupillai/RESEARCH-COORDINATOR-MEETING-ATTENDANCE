@@ -1,12 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../csv_utils.dart';
 import '../db.dart';
 import '../session.dart';
 import 'dept_filter.dart';
 import 'faculty_tab.dart';
+import 'geo_photo.dart';
 import 'meetings_tab.dart';
 import 'photo_widgets.dart';
 import 'scan_screen.dart';
@@ -229,6 +231,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ),
             ),
             _AgendaCard(meeting: m, canEdit: _canEdit),
+            MeetingPhotosCard(meeting: m, canEdit: _canEdit),
             DeptFilter(
               departments: _departments,
               selected: _dept,
@@ -419,6 +422,19 @@ class _AgendaCard extends StatelessWidget {
             Text('Document link', style: label),
             Row(children: [
               Expanded(child: SelectableText(m.link, style: const TextStyle(color: Colors.blue))),
+              IconButton(
+                icon: const Icon(Icons.open_in_new),
+                tooltip: 'Open link',
+                onPressed: () async {
+                  final uri = Uri.tryParse(m.link.startsWith('http') ? m.link : 'https://${m.link}');
+                  final ok = uri != null &&
+                      await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((Object _) => false);
+                  if (!ok && context.mounted) {
+                    ScaffoldMessenger.of(context)
+                        .showSnackBar(const SnackBar(content: Text('Could not open the link.')));
+                  }
+                },
+              ),
               IconButton(
                 icon: const Icon(Icons.copy),
                 tooltip: 'Copy link',

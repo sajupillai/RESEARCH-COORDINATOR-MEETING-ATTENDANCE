@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'notices.dart';
 import 'reminders.dart';
 import 'screens/account_screen.dart';
 import 'screens/dashboard_tab.dart';
@@ -9,6 +10,7 @@ import 'screens/faculty_tab.dart';
 import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
+import 'screens/notifications_screen.dart';
 import 'screens/reports_tab.dart';
 import 'session.dart';
 
@@ -107,12 +109,13 @@ class _HomeScreenState extends State<HomeScreen> {
     if (old.user.reminders != widget.user.reminders) {
       Reminders.instance.setEnabled(widget.user.reminders);
     }
+    if (old.user.facultyCode != widget.user.facultyCode) NoticeCenter.instance.refresh();
   }
 
   @override
   Widget build(BuildContext context) {
     final u = widget.user;
-    const account = [AccountButton(), SizedBox(width: 8)];
+    const account = [NotificationBell(), AccountButton(), SizedBox(width: 8)];
 
     // Coordinators: Meetings, Faculty, Dashboard, Reports.
     // Faculty: Meetings (view only), Dashboard, Reports, My attendance.

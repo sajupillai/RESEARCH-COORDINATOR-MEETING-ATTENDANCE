@@ -3,10 +3,13 @@ import 'package:intl/intl.dart';
 
 import '../db.dart';
 import 'account_screen.dart';
+import 'history_screen.dart';
 import 'meeting_detail_screen.dart';
+import 'notifications_screen.dart';
+import 'photo_widgets.dart';
 
-/// Attendance at a glance: totals, monthly trend, department comparison,
-/// best and least attended meetings, and who is below 75%.
+/// Interactive dashboard. Choose a period and department; tap any card, bar
+/// or name to see the details behind it.
 /// Only meetings that have already started are counted.
 class DashboardTab extends StatefulWidget {
   const DashboardTab({super.key});
@@ -19,6 +22,9 @@ class DashboardTabState extends State<DashboardTab> {
   DashboardData? _data;
   Object? _error;
   String _dept = 'All';
+  int _months = 6; // 3, 6, 12, or 0 = all time
+  int? _pickedMonth; // index into the month chart
+  String? _pickedDept; // expanded department bar
 
   @override
   void initState() {
@@ -47,6 +53,7 @@ class DashboardTabState extends State<DashboardTab> {
         title: const Text('Dashboard'),
         actions: [
           IconButton(onPressed: reload, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
+          const NotificationBell(),
           const AccountButton(),
           const SizedBox(width: 8),
         ],
@@ -55,77 +62,90 @@ class DashboardTabState extends State<DashboardTab> {
           ? Center(child: TextButton(onPressed: reload, child: Text('Could not load. Tap to retry.\n$_error')))
           : _data == null
               ? const Center(child: CircularProgressIndicator())
-              : RefreshIndicator(onRefresh: reload, child: _body(context, _data!)),
+              : RefreshIndicator(onRefresh: reload, child: _body(context, _Stats(_data!, _dept, _months))),
     );
   }
 
-  Widget _body(BuildContext context, DashboardData d) {
-    final now = DateTime.now();
-    final faculty = _dept == 'All' ? d.faculty : d.faculty.where((f) => f.department.trim() == _dept).toList();
-    final codes = {for (final f in faculty) f.code};
-    final held = d.meetings.where((m) => !m.start.isAfter(now)).toList(); // newest first
-    final heldIds = {for (final m in held) m.id};
-    final att = d.attendance.where((e) => codes.contains(e.code) && heldIds.contains(e.meetingId)).toList();
+  // ---------------- detail sheets ----------------
 
-    final byMeeting = <String, int>{};
-    for (final e in att) {
-      byMeeting[e.meetingId] = (byMeeting[e.meetingId] ?? 0) + 1;
-    }
-    double pctOf(Meeting m) => faculty.isEmpty ? 0 : (byMeeting[m.id] ?? 0) * 100 / faculty.length;
+  void _openMeeting(Meeting m) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: m.id!)));
 
-    final possible = held.length * faculty.length;
-    final overall = possible == 0 ? 0.0 : att.length * 100 / possible;
-    final lateCount = att.where((e) => e.status == 'Late').length;
+  void _openFaculty(Faculty f) =>
+      Navigator.push(context, MaterialPageRoute(builder: (_) => HistoryScreen(facultyCode: f.code)));
 
-    // Monthly trend: last 6 months.
-    final months = [for (var i = 5; i >= 0; i--) DateTime(now.year, now.month - i)];
-    final monthBars = <_Bar>[
-      for (final mo in months)
-        () {
-          final ms = held.where((m) => m.start.year == mo.year && m.start.month == mo.month).toList();
-          final ids = {for (final m in ms) m.id};
-          final n = att.where((e) => ids.contains(e.meetingId)).length;
-          final p = (ms.isEmpty || faculty.isEmpty) ? null : n * 100 / (ms.length * faculty.length);
-          return _Bar(DateFormat('MMM').format(mo), p, ms.isEmpty ? '–' : '${ms.length} mtg');
-        }(),
-    ];
+  void _sheet(String title, List<Widget> children) {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (ctx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.6,
+        maxChildSize: 0.95,
+        builder: (_, scroll) => ListView(controller: scroll, children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Text(title, style: Theme.of(ctx).textTheme.titleLarge),
+          ),
+          if (children.isEmpty) const Padding(padding: EdgeInsets.all(24), child: Text('Nothing to show.')),
+          ...children,
+        ]),
+      ),
+    );
+  }
 
-    // Department comparison (only when showing all departments).
-    final deptBars = <_Bar>[];
-    if (_dept == 'All') {
-      for (final dep in d.departments) {
-        final fs = d.faculty.where((f) => f.department.trim() == dep).map((f) => f.code).toSet();
-        final n = d.attendance.where((e) => fs.contains(e.code) && heldIds.contains(e.meetingId)).length;
-        final p = (held.isEmpty || fs.isEmpty) ? null : n * 100 / (held.length * fs.length);
-        deptBars.add(_Bar(dep, p, '${fs.length} faculty'));
-      }
-      deptBars.sort((a, b) => (b.value ?? -1).compareTo(a.value ?? -1));
-    }
+  Widget _facultyTile(Faculty f, double pct, {String? extra, bool closeSheet = true}) => ListTile(
+        leading: FacultyAvatar(code: f.code, name: f.name),
+        title: Text(f.name),
+        subtitle: Text([f.code, if (f.department.isNotEmpty) f.department, if (extra != null) extra].join('  •  ')),
+        trailing: _Pct(pct),
+        onTap: () {
+          if (closeSheet) Navigator.pop(context);
+          _openFaculty(f);
+        },
+      );
 
-    // Best / least attended meetings.
-    final ranked = [...held]..sort((a, b) => pctOf(b).compareTo(pctOf(a)));
-    final best = ranked.take(3).toList();
-    final worst = ranked.reversed.take(3).toList();
+  Widget _meetingTile(Meeting m, double pct, {bool closeSheet = false}) => ListTile(
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        leading: const Icon(Icons.event_note),
+        title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text(DateFormat('EEE d MMM yyyy, h:mm a').format(m.start)),
+        trailing: _Pct(pct),
+        onTap: () {
+          if (closeSheet) Navigator.pop(context);
+          _openMeeting(m);
+        },
+      );
 
-    // Faculty below 75%.
-    final perFaculty = <String, int>{};
-    for (final e in att) {
-      perFaculty[e.code] = (perFaculty[e.code] ?? 0) + 1;
-    }
-    final low = held.isEmpty
-        ? <(Faculty, double)>[]
-        : ([
-            for (final f in faculty) (f, (perFaculty[f.code] ?? 0) * 100 / held.length),
-          ].where((r) => r.$2 < 75).toList()
-          ..sort((a, b) => a.$2.compareTo(b.$2)));
+  // ---------------- page ----------------
 
-    final fmt = DateFormat('d MMM yyyy');
-
+  Widget _body(BuildContext context, _Stats s) {
+    final theme = Theme.of(context);
+    final low = s.facultyPct().where((r) => r.$2 < 75).toList()..sort((a, b) => a.$2.compareTo(b.$2));
     return ListView(
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
       children: [
-        if (d.departments.isNotEmpty)
+        // Period
+        SegmentedButton<int>(
+          segments: const [
+            ButtonSegment(value: 3, label: Text('3 mo')),
+            ButtonSegment(value: 6, label: Text('6 mo')),
+            ButtonSegment(value: 12, label: Text('1 yr')),
+            ButtonSegment(value: 0, label: Text('All')),
+          ],
+          selected: {_months},
+          showSelectedIcon: false,
+          onSelectionChanged: (v) => setState(() {
+            _months = v.first;
+            _pickedMonth = null;
+          }),
+        ),
+        const SizedBox(height: 8),
+        // Department
+        if (s.data.departments.isNotEmpty)
           DropdownButtonFormField<String>(
             key: ValueKey(_dept),
             initialValue: _dept,
@@ -137,48 +157,125 @@ class DashboardTabState extends State<DashboardTab> {
             ),
             items: [
               const DropdownMenuItem(value: 'All', child: Text('All departments')),
-              for (final dep in d.departments) DropdownMenuItem(value: dep, child: Text(dep)),
+              for (final dep in s.data.departments) DropdownMenuItem(value: dep, child: Text(dep)),
             ],
-            onChanged: (v) => setState(() => _dept = v ?? 'All'),
+            onChanged: (v) => setState(() {
+              _dept = v ?? 'All';
+              _pickedDept = null;
+            }),
           ),
         const SizedBox(height: 8),
+        Text('Tap any card, bar or name for details.', style: theme.textTheme.bodySmall),
+        const SizedBox(height: 4),
+
+        // Stat cards
         Row(children: [
-          _StatCard('Average\nattendance', '${overall.toStringAsFixed(0)}%', _colorFor(overall)),
-          _StatCard('Meetings\nheld', '${held.length}', Colors.indigo),
-          _StatCard('Faculty', '${faculty.length}', Colors.teal),
-          _StatCard('Late\narrivals', '$lateCount', Colors.orange),
+          _StatCard('Average\nattendance', '${s.overall.toStringAsFixed(0)}%', _colorFor(s.overall),
+              onTap: () => _sheet('Attendance % (lowest first)', [
+                    for (final r in s.facultyPct()..sort((a, b) => a.$2.compareTo(b.$2))) _facultyTile(r.$1, r.$2),
+                  ])),
+          _StatCard('Meetings\nheld', '${s.held.length}', Colors.indigo,
+              onTap: () => _sheet('Meetings in this period', [
+                    for (final m in s.held) _meetingTile(m, s.pctOf(m), closeSheet: true),
+                  ])),
+          _StatCard('Faculty', '${s.faculty.length}', Colors.teal,
+              onTap: () => _sheet('Faculty', [
+                    for (final r in s.facultyPct()
+                      ..sort((a, b) => a.$1.name.toLowerCase().compareTo(b.$1.name.toLowerCase())))
+                      _facultyTile(r.$1, r.$2),
+                  ])),
+          _StatCard('Late\narrivals', '${s.lateCount}', Colors.orange,
+              onTap: () => _sheet('Late arrivals (most first)', [
+                    for (final r in s.lateByFaculty()) _facultyTile(r.$1, s.pctFor(r.$1), extra: '${r.$2} late'),
+                  ])),
         ]),
-        if (held.isEmpty)
+
+        if (s.held.isEmpty)
           const Padding(
             padding: EdgeInsets.all(32),
-            child: Text('Charts appear after the first meeting has been held.', textAlign: TextAlign.center),
+            child: Text('Charts appear after the first meeting in this period.', textAlign: TextAlign.center),
           )
         else ...[
-          _Section('Monthly attendance (last 6 months)', child: _ColumnChart(monthBars)),
-          if (deptBars.length > 1) _Section('Department comparison', child: _BarList(deptBars)),
+          // Monthly trend
+          _Section(
+            'Monthly attendance',
+            subtitle: 'Tap a month to see its meetings',
+            child: Column(children: [
+              _ColumnChart(
+                s.monthBars,
+                selected: _pickedMonth,
+                onTap: (i) => setState(() => _pickedMonth = _pickedMonth == i ? null : i),
+              ),
+              if (_pickedMonth != null && _pickedMonth! < s.months.length) ...[
+                const Divider(),
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(DateFormat('MMMM yyyy').format(s.months[_pickedMonth!]),
+                      style: theme.textTheme.titleSmall),
+                ),
+                ..._monthMeetings(s, s.months[_pickedMonth!]),
+              ],
+            ]),
+          ),
+
+          // Department comparison
+          if (_dept == 'All' && s.deptBars.length > 1)
+            _Section(
+              'Department comparison',
+              subtitle: 'Tap a department to see its faculty',
+              child: Column(children: [
+                for (final b in s.deptBars) ...[
+                  _BarRow(
+                    b,
+                    selected: _pickedDept == b.label,
+                    onTap: () => setState(() => _pickedDept = _pickedDept == b.label ? null : b.label),
+                  ),
+                  if (_pickedDept == b.label) ...[
+                    for (final r in s.facultyPctAll().where((r) => r.$1.department.trim() == b.label).toList()
+                      ..sort((a, c) => a.$2.compareTo(c.$2)))
+                      _facultyTile(r.$1, r.$2, closeSheet: false),
+                    TextButton.icon(
+                      onPressed: () => setState(() {
+                        _dept = b.label;
+                        _pickedDept = null;
+                      }),
+                      icon: const Icon(Icons.filter_alt),
+                      label: Text('Show dashboard for ${b.label} only'),
+                    ),
+                  ],
+                ],
+              ]),
+            ),
+
+          // Best / least attended
           _Section(
             'Best attended meetings',
-            child: Column(children: [for (final m in best) _meetingTile(context, m, pctOf(m), fmt)]),
+            child: Column(children: [for (final m in s.ranked.take(3)) _meetingTile(m, s.pctOf(m))]),
           ),
-          if (ranked.length > 3)
+          if (s.ranked.length > 3)
             _Section(
               'Least attended meetings',
-              child: Column(children: [for (final m in worst) _meetingTile(context, m, pctOf(m), fmt)]),
+              child: Column(children: [for (final m in s.ranked.reversed.take(3)) _meetingTile(m, s.pctOf(m))]),
             ),
+
+          // Below 75%
           _Section(
             low.isEmpty ? 'Everyone is at 75% or above' : 'Below 75% attendance (${low.length})',
+            subtitle: low.isEmpty ? null : 'Tap a name to see their history',
             child: low.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.all(8),
-                    child: Row(children: [
-                      Icon(Icons.check_circle, color: Colors.green),
-                      SizedBox(width: 8),
-                      Text('No one needs a reminder.'),
-                    ]),
+                ? const ListTile(
+                    dense: true,
+                    leading: Icon(Icons.check_circle, color: Colors.green),
+                    title: Text('No one needs a reminder.'),
                   )
-                : _BarList([
-                    for (final r in low.take(10))
-                      _Bar(r.$1.name, r.$2, r.$1.department.isEmpty ? r.$1.code : r.$1.department),
+                : Column(children: [
+                    for (final r in low.take(10)) _facultyTile(r.$1, r.$2, closeSheet: false),
+                    if (low.length > 10)
+                      TextButton(
+                        onPressed: () =>
+                            _sheet('Below 75% attendance', [for (final r in low) _facultyTile(r.$1, r.$2)]),
+                        child: Text('Show all ${low.length}'),
+                      ),
                   ]),
           ),
         ],
@@ -186,16 +283,107 @@ class DashboardTabState extends State<DashboardTab> {
     );
   }
 
-  Widget _meetingTile(BuildContext context, Meeting m, double pct, DateFormat fmt) => ListTile(
-        dense: true,
-        contentPadding: EdgeInsets.zero,
-        title: Text(m.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        subtitle: Text(fmt.format(m.start)),
-        trailing: Text('${pct.toStringAsFixed(0)}%',
-            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _colorFor(pct))),
-        onTap: () =>
-            Navigator.push(context, MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: m.id!))),
-      );
+  List<Widget> _monthMeetings(_Stats s, DateTime mo) {
+    final ms = s.held.where((m) => m.start.year == mo.year && m.start.month == mo.month).toList();
+    if (ms.isEmpty) return const [ListTile(dense: true, title: Text('No meetings this month.'))];
+    return [for (final m in ms) _meetingTile(m, s.pctOf(m))];
+  }
+}
+
+/// All the numbers for the chosen period and department.
+class _Stats {
+  final DashboardData data;
+  final String dept;
+  final int monthsBack;
+  final DateTime now = DateTime.now();
+  late final List<Faculty> faculty;
+  late final List<Meeting> held; // newest first
+  late final List<AttendanceEntry> att;
+  final Map<String, int> _byMeeting = {};
+  final Map<String, int> _byFaculty = {};
+
+  _Stats(this.data, this.dept, this.monthsBack) {
+    faculty = dept == 'All' ? data.faculty : data.faculty.where((f) => f.department.trim() == dept).toList();
+    final codes = {for (final f in faculty) f.code};
+    final from = monthsBack == 0 ? DateTime(2000) : DateTime(now.year, now.month - monthsBack + 1);
+    held = data.meetings.where((m) => !m.start.isAfter(now) && !m.start.isBefore(from)).toList();
+    final ids = {for (final m in held) m.id};
+    att = data.attendance.where((e) => codes.contains(e.code) && ids.contains(e.meetingId)).toList();
+    for (final e in att) {
+      _byMeeting[e.meetingId] = (_byMeeting[e.meetingId] ?? 0) + 1;
+      _byFaculty[e.code] = (_byFaculty[e.code] ?? 0) + 1;
+    }
+  }
+
+  double get overall => (held.isEmpty || faculty.isEmpty) ? 0 : att.length * 100 / (held.length * faculty.length);
+  int get lateCount => att.where((e) => e.status == 'Late').length;
+
+  double pctOf(Meeting m) => faculty.isEmpty ? 0 : (_byMeeting[m.id] ?? 0) * 100 / faculty.length;
+  double pctFor(Faculty f) => held.isEmpty ? 0 : (_byFaculty[f.code] ?? 0) * 100 / held.length;
+
+  List<(Faculty, double)> facultyPct() => [for (final f in faculty) (f, pctFor(f))];
+
+  /// Every faculty member (all departments) in this period.
+  List<(Faculty, double)> facultyPctAll() {
+    final ids = {for (final m in held) m.id};
+    final n = <String, int>{};
+    for (final e in data.attendance) {
+      if (ids.contains(e.meetingId)) n[e.code] = (n[e.code] ?? 0) + 1;
+    }
+    return [for (final f in data.faculty) (f, held.isEmpty ? 0.0 : (n[f.code] ?? 0) * 100 / held.length)];
+  }
+
+  List<(Faculty, int)> lateByFaculty() {
+    final n = <String, int>{};
+    for (final e in att) {
+      if (e.status == 'Late') n[e.code] = (n[e.code] ?? 0) + 1;
+    }
+    final byCode = {for (final f in faculty) f.code: f};
+    final out = <(Faculty, int)>[
+      for (final e in n.entries)
+        if (byCode[e.key] != null) (byCode[e.key]!, e.value),
+    ];
+    out.sort((a, b) => b.$2.compareTo(a.$2));
+    return out;
+  }
+
+  List<Meeting> get ranked => [...held]..sort((a, b) => pctOf(b).compareTo(pctOf(a)));
+
+  late final List<DateTime> months = _months();
+
+  List<DateTime> _months() {
+    var n = monthsBack == 0 ? 12 : monthsBack;
+    if (monthsBack == 0 && held.isNotEmpty) {
+      final first = held.last.start;
+      n = ((now.year - first.year) * 12 + now.month - first.month + 1).clamp(1, 24);
+    }
+    return [for (var i = n - 1; i >= 0; i--) DateTime(now.year, now.month - i)];
+  }
+
+  late final List<_Bar> monthBars = [for (final mo in months) _monthBar(mo)];
+
+  _Bar _monthBar(DateTime mo) {
+    final ms = held.where((m) => m.start.year == mo.year && m.start.month == mo.month).toList();
+    final ids = {for (final m in ms) m.id};
+    final n = att.where((e) => ids.contains(e.meetingId)).length;
+    final p = (ms.isEmpty || faculty.isEmpty) ? null : n * 100 / (ms.length * faculty.length);
+    return _Bar(DateFormat(months.length > 12 ? 'MMM\nyy' : 'MMM').format(mo), p, ms.isEmpty ? '–' : '${ms.length}');
+  }
+
+  late final List<_Bar> deptBars = _deptBars();
+
+  List<_Bar> _deptBars() {
+    final ids = {for (final m in held) m.id};
+    final bars = <_Bar>[];
+    for (final dep in data.departments) {
+      final fs = data.faculty.where((f) => f.department.trim() == dep).map((f) => f.code).toSet();
+      final n = data.attendance.where((e) => fs.contains(e.code) && ids.contains(e.meetingId)).length;
+      final p = (held.isEmpty || fs.isEmpty) ? null : n * 100 / (held.length * fs.length);
+      bars.add(_Bar(dep, p, '${fs.length} faculty'));
+    }
+    bars.sort((a, b) => (b.value ?? -1).compareTo(a.value ?? -1));
+    return bars;
+  }
 }
 
 Color _colorFor(double p) => p >= 75 ? Colors.green : (p >= 50 ? Colors.orange : Colors.red);
@@ -207,23 +395,38 @@ class _Bar {
   const _Bar(this.label, this.value, this.note);
 }
 
+class _Pct extends StatelessWidget {
+  final double value;
+  const _Pct(this.value);
+
+  @override
+  Widget build(BuildContext context) => Text('${value.toStringAsFixed(0)}%',
+      style: TextStyle(fontWeight: FontWeight.bold, fontSize: 16, color: _colorFor(value)));
+}
+
 class _StatCard extends StatelessWidget {
   final String label;
   final String value;
   final Color color;
-  const _StatCard(this.label, this.value, this.color);
+  final VoidCallback onTap;
+  const _StatCard(this.label, this.value, this.color, {required this.onTap});
 
   @override
   Widget build(BuildContext context) => Expanded(
         child: Card(
           color: color.withValues(alpha: 0.10),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
-            child: Column(children: [
-              Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
-              const SizedBox(height: 2),
-              Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
-            ]),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 4),
+              child: Column(children: [
+                Text(value, style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: color)),
+                const SizedBox(height: 2),
+                Text(label, textAlign: TextAlign.center, style: const TextStyle(fontSize: 11)),
+                Icon(Icons.expand_more, size: 14, color: color),
+              ]),
+            ),
           ),
         ),
       );
@@ -231,8 +434,9 @@ class _StatCard extends StatelessWidget {
 
 class _Section extends StatelessWidget {
   final String title;
+  final String? subtitle;
   final Widget child;
-  const _Section(this.title, {required this.child});
+  const _Section(this.title, {this.subtitle, required this.child});
 
   @override
   Widget build(BuildContext context) => Card(
@@ -241,6 +445,8 @@ class _Section extends StatelessWidget {
           padding: const EdgeInsets.all(12),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(title, style: Theme.of(context).textTheme.titleMedium),
+            if (subtitle != null)
+              Text(subtitle!, style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.outline)),
             const SizedBox(height: 8),
             child,
           ]),
@@ -248,36 +454,54 @@ class _Section extends StatelessWidget {
       );
 }
 
-/// Vertical bars, one per month.
+/// Vertical bars, one per month. Tap to select.
 class _ColumnChart extends StatelessWidget {
   final List<_Bar> bars;
-  const _ColumnChart(this.bars);
+  final int? selected;
+  final ValueChanged<int> onTap;
+  const _ColumnChart(this.bars, {required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
-    final outline = Theme.of(context).colorScheme.outlineVariant;
+    final scheme = Theme.of(context).colorScheme;
+    final narrow = bars.length > 8;
     return SizedBox(
-      height: 190,
+      height: 210,
       child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
-        for (final b in bars)
+        for (var i = 0; i < bars.length; i++)
           Expanded(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4),
-              child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
-                Text(b.value == null ? '' : '${b.value!.toStringAsFixed(0)}%',
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
-                const SizedBox(height: 4),
-                Container(
-                  height: 120 * ((b.value ?? 0).clamp(0, 100) / 100) + 2,
-                  decoration: BoxDecoration(
-                    color: b.value == null ? outline : _colorFor(b.value!),
-                    borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
-                  ),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(6),
+              onTap: () => onTap(i),
+              child: Container(
+                padding: EdgeInsets.symmetric(horizontal: narrow ? 1 : 4, vertical: 2),
+                decoration: BoxDecoration(
+                  color: selected == i ? scheme.primary.withValues(alpha: 0.10) : null,
+                  borderRadius: BorderRadius.circular(6),
                 ),
-                const SizedBox(height: 4),
-                Text(b.label, style: const TextStyle(fontSize: 12)),
-                Text(b.note, style: TextStyle(fontSize: 10, color: Theme.of(context).colorScheme.outline)),
-              ]),
+                child: Column(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Text(bars[i].value == null ? '' : '${bars[i].value!.toStringAsFixed(0)}%',
+                      style: TextStyle(fontSize: narrow ? 9 : 12, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 4),
+                  AnimatedContainer(
+                    duration: const Duration(milliseconds: 400),
+                    curve: Curves.easeOut,
+                    height: 120 * ((bars[i].value ?? 0).clamp(0, 100) / 100) + 2,
+                    decoration: BoxDecoration(
+                      color: bars[i].value == null ? scheme.outlineVariant : _colorFor(bars[i].value!),
+                      borderRadius: const BorderRadius.vertical(top: Radius.circular(6)),
+                      border: selected == i ? Border.all(color: scheme.primary, width: 2) : null,
+                    ),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(bars[i].label,
+                      textAlign: TextAlign.center,
+                      style: TextStyle(
+                          fontSize: narrow ? 9 : 12,
+                          fontWeight: selected == i ? FontWeight.bold : FontWeight.normal)),
+                  Text(bars[i].note, style: TextStyle(fontSize: narrow ? 8 : 10, color: scheme.outline)),
+                ]),
+              ),
             ),
           ),
       ]),
@@ -285,44 +509,50 @@ class _ColumnChart extends StatelessWidget {
   }
 }
 
-/// Horizontal bars with a label and percentage.
-class _BarList extends StatelessWidget {
-  final List<_Bar> bars;
-  const _BarList(this.bars);
+/// One horizontal bar with label and percentage. Tap to expand.
+class _BarRow extends StatelessWidget {
+  final _Bar b;
+  final bool selected;
+  final VoidCallback onTap;
+  const _BarRow(this.b, {required this.selected, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
     final outline = Theme.of(context).colorScheme.outline;
-    return Column(children: [
-      for (final b in bars)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 5),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Row(children: [
-              Expanded(
-                child: Text.rich(
-                  TextSpan(text: b.label, children: [
-                    TextSpan(text: '  ${b.note}', style: TextStyle(fontSize: 11, color: outline)),
-                  ]),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-              Text(b.value == null ? '–' : '${b.value!.toStringAsFixed(0)}%',
-                  style: TextStyle(fontWeight: FontWeight.bold, color: b.value == null ? outline : _colorFor(b.value!))),
-            ]),
-            const SizedBox(height: 3),
-            ClipRRect(
-              borderRadius: BorderRadius.circular(4),
-              child: LinearProgressIndicator(
-                value: ((b.value ?? 0) / 100).clamp(0, 1),
-                minHeight: 8,
-                color: b.value == null ? outline : _colorFor(b.value!),
-                backgroundColor: outline.withValues(alpha: 0.15),
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(6),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(selected ? Icons.expand_less : Icons.expand_more, size: 18, color: outline),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text.rich(
+                TextSpan(text: b.label, children: [
+                  TextSpan(text: '  ${b.note}', style: TextStyle(fontSize: 11, color: outline)),
+                ]),
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
             ),
+            Text(b.value == null ? '–' : '${b.value!.toStringAsFixed(0)}%',
+                style:
+                    TextStyle(fontWeight: FontWeight.bold, color: b.value == null ? outline : _colorFor(b.value!))),
           ]),
-        ),
-    ]);
+          const SizedBox(height: 3),
+          ClipRRect(
+            borderRadius: BorderRadius.circular(4),
+            child: LinearProgressIndicator(
+              value: ((b.value ?? 0) / 100).clamp(0, 1),
+              minHeight: 8,
+              color: b.value == null ? outline : _colorFor(b.value!),
+              backgroundColor: outline.withValues(alpha: 0.15),
+            ),
+          ),
+        ]),
+      ),
+    );
   }
 }

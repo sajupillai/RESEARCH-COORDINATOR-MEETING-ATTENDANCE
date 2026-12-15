@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../csv_utils.dart';
 import '../db.dart';
 import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'dept_filter.dart';
 import 'history_screen.dart';
 
@@ -91,6 +92,7 @@ class ReportsTabState extends State<ReportsTab> {
             }),
           ),
           IconButton(onPressed: _export, icon: const Icon(Icons.share), tooltip: 'Export CSV'),
+          const NotificationBell(),
           const AccountButton(),
           const SizedBox(width: 8),
         ],
