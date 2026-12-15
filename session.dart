@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'qr_parser.dart';
@@ -27,6 +28,8 @@ Future<FirebaseOptions?> loadFirebaseOptions() async {
       messagingSenderId: project['project_number'] as String,
       projectId: project['project_id'] as String,
       storageBucket: project['storage_bucket'] as String?,
+      // Needed for login in the browser (web version).
+      authDomain: kIsWeb ? '${project['project_id']}.firebaseapp.com' : null,
     );
   } catch (_) {
     return null;

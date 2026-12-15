@@ -1,4 +1,4 @@
-name: Build Android APK
+name: Build Android APK and web app
 
 on:
   push:
@@ -54,11 +54,14 @@ jobs:
 
       - run: flutter --version
 
-      - name: Create Android platform files
+      - name: Create Android and web platform files
         run: |
           if [ ! -d android ]; then
-            flutter create --platforms=android --org edu.college.rc --project-name faculty_attendance .
+            flutter create --platforms=android,web --org edu.college.rc --project-name faculty_attendance .
           fi
+          # Browser tab title and install name for the web version
+          sed -i 's|<title>[^<]*</title>|<title>RC Attendance</title>|' web/index.html
+          sed -i 's|"name": "[^"]*"|"name": "RC Meeting Attendance"|; s|"short_name": "[^"]*"|"short_name": "RC Attendance"|' web/manifest.json
 
       - name: Camera permission and app name
         run: |
@@ -164,3 +167,16 @@ jobs:
             --title "RC Attendance build $N" \
             --notes "Install on Android: open this page on the phone and tap RC-Attendance.apk." \
             --latest
+
+      # Web version for laptops: https://<owner>.github.io/<repo>/
+      - name: Build web app
+        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+
+      - name: Publish web app (gh-pages branch)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: build/web
+          publish_branch: gh-pages
+          force_orphan: true
+          commit_message: "Web app build ${{ github.run_number }}"

@@ -37,7 +37,7 @@ class Reminders {
   );
 
   Future<void> init() async {
-    if (_ready) return;
+    if (_ready || kIsWeb) return; // the browser version uses only the 🔔 list
     try {
       tzdata.initializeTimeZones();
       // The college is in India; meetings are entered in Indian time.
@@ -55,6 +55,7 @@ class Reminders {
 
   /// Asks for permission to show notifications (Android 13 and newer).
   Future<void> askPermission() async {
+    if (kIsWeb) return;
     await init();
     try {
       await _plugin

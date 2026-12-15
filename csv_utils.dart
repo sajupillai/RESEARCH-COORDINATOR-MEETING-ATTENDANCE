@@ -1,6 +1,6 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'db.dart';
@@ -19,13 +19,12 @@ String toCsv(List<List<Object?>> rows) =>
 /// Writes a CSV (opens in Excel / Google Sheets) and opens the Android share sheet.
 Future<void> shareCsv(String fileName, List<List<Object?>> rows,
     {String? message}) async {
-  final dir = await getTemporaryDirectory();
   final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9 _.\-]'), '_');
-  final file = File('${dir.path}/$safe');
   // BOM so Excel shows non-English names correctly.
-  await file.writeAsString('﻿${toCsv(rows)}');
+  final bytes = Uint8List.fromList(utf8.encode('\uFEFF${toCsv(rows)}'));
   await SharePlus.instance.share(ShareParams(
-    files: [XFile(file.path, mimeType: 'text/csv')],
+    files: [XFile.fromData(bytes, mimeType: 'text/csv', name: safe)],
+    fileNameOverrides: [safe],
     text: message,
   ));
 }
