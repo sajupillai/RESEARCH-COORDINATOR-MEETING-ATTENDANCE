@@ -1,13 +1,22 @@
 # RC Meeting Attendance (Faculty ID card QR)
 
-An offline Android app for Research Coordinator meetings. The coordinator scans the QR code on each
+An Android app for Research Coordinator meetings. The coordinator scans the QR code on each
 faculty member's college ID card. The app reads the **faculty code**, looks it up in the faculty list,
 and marks the person **Present** or **Late**.
 
-Everything in it is free and open source: Flutter, mobile_scanner, SQLite (sqflite), share_plus.
-It needs no server and no internet, and all data stays on the phone.
+All data is shared through **Firebase** (free plan). Everyone who installs the app and logs in sees the
+same meetings and who is present or absent, updating live. Scans made without internet are saved on the
+phone and upload automatically when the connection returns.
 
 ## Features
+- **Login and logout** with email and password, plus "Forgot password?"
+  - **Coordinators** scan ID cards and manage meetings and faculty
+  - **Faculty** see everyone's presence and absence, the reports, and their own history
+  - The **first account** created becomes the coordinator. Coordinators can make others coordinators
+    in profile icon → **App users**
+- **Shared and live**: every phone sees the same data; meeting screens update as cards are scanned
+- **Attendance history**: each faculty member's meetings with Present / Late / Absent, totals and %
+  (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)
 - **Faculty list**: add one at a time, or paste a whole list from Excel (`Code, Name, Department, Phone`)
 - **Meetings**: title, venue, date and time, and a "late after N minutes" rule
 - **Continuous QR scanning**: green for Present, orange for Late, grey for Already marked, red for Not registered
@@ -18,6 +27,27 @@ It needs no server and no internet, and all data stays on the phone.
 - **Present / Late / Absent** counts and lists for each meeting
 - **Reports**: each faculty member's attendance % across all meetings (sort by lowest first)
 - **Export to CSV** (opens in Excel or Google Sheets), shared through WhatsApp, Gmail or Drive
+
+## Firebase setup (one time, about 10 minutes)
+1. Go to https://console.firebase.google.com and sign in with a Google account → **Create a project**
+   (any name, Google Analytics can be off).
+2. **Build → Authentication → Get started → Sign-in method → Email/Password → Enable → Save.**
+3. **Build → Firestore Database → Create database** → choose a location near you (e.g. `asia-south1`, Mumbai)
+   → start in **production mode**.
+4. In Firestore open the **Rules** tab, delete everything, paste the contents of `firestore.rules`
+   from this repository, and click **Publish**.
+5. **Project settings (gear icon) → Your apps → Android icon.** Package name must be exactly
+   `edu.college.rc.faculty_attendance`. Click **Register app**, then **Download google-services.json**.
+   (Skip the remaining Gradle steps; the build handles them.)
+6. Upload `google-services.json` to this GitHub repository, next to `README.md`
+   (**Add file → Upload files → Commit**). GitHub then builds a new APK automatically.
+7. Install the new APK. The **first person to create an account becomes the coordinator**, so do this
+   yourself first. Everyone else then creates their own account with their faculty code.
+
+Without `google-services.json` the APK still builds, but opens on a "Firebase is not set up yet" screen.
+
+Note: data saved by the old offline version stays on that phone and is not copied to Firebase.
+Export the faculty list from the old version (Faculty → ⋮ → Export list) and import it into the new one.
 
 ## Get the APK free with GitHub (no Android Studio needed)
 1. Create a free account at github.com and make a **new repository** (Private is fine).
@@ -58,8 +88,9 @@ GitHub will rebuild the APK.
 ## Project structure
 ```
 lib/
-  main.dart                   app + bottom navigation
-  db.dart                     SQLite tables: faculty, meetings, attendance
+  main.dart                   app start, login gate, tabs for each role
+  session.dart                login/logout, user roles, Firebase config
+  db.dart                     Firestore data: faculty, meetings, attendance, history
   qr_parser.dart              QR text -> faculty code
   csv_utils.dart              CSV export/share and import parsing
   screens/
@@ -68,10 +99,13 @@ lib/
     scan_screen.dart          camera QR scanner
     faculty_tab.dart          faculty list, add/edit, import
     reports_tab.dart          attendance % per faculty
+    history_screen.dart       one faculty member's attendance history
+    login_screen.dart         login, create account, forgot password
+    account_screen.dart       profile menu (log out), App users (roles)
+firestore.rules               Firebase security rules (paste into the console)
 .github/workflows/build-apk.yml   free cloud APK build
 ```
 
 ## Ideas for later
 - Back up / restore the database file to Google Drive
-- Several coordinator phones syncing to one shared database (e.g. PocketBase or Supabase, both open source)
 - PDF attendance sheet with signatures

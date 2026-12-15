@@ -9,7 +9,7 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  mobile_scanner: ^7.5.2     # QR scanning with the camera (BSD-3). v7 fixes black-screen start-up bugs
+  mobile_scanner: ^7.2.0     # QR scanning with the camera (BSD-3). v7 fixes black-screen start-up bugs
   firebase_core: ^5.0.0      # Firebase (shared online database + login)
   firebase_auth: ^7.0.0      # Email/password login and logout
   cloud_firestore: ^7.0.0    # Shared live data for every phone, with offline cache
