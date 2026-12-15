@@ -15,6 +15,11 @@ phone and upload automatically when the connection returns.
   - The **first account** created becomes the coordinator. Coordinators can make others coordinators
     in profile icon → **App users**
 - **Shared and live**: every phone sees the same data; meeting screens update as cards are scanned
+- **Meeting reminders** on each phone: the day before and 1 hour before (profile icon → Meeting reminders on/off)
+- **Department filter** in Meetings, Reports, Faculty and Dashboard
+- **Agenda & minutes** for each meeting, plus a link to a PDF or Drive document
+- **Dashboard**: average attendance, monthly trend, department comparison, best/least attended meetings, faculty below 75%
+- **Faculty photos** (take a photo of the ID card photo, or pick from the gallery), shown when the card is scanned
 - **Attendance history**: each faculty member's meetings with Present / Late / Absent, totals and %
   (faculty: **My attendance** tab; coordinators: tap a name in Reports, or the history icon in Faculty)
 - **Faculty list**: add one at a time, or paste a whole list from Excel (`Code, Name, Department, Phone`)
@@ -34,7 +39,7 @@ phone and upload automatically when the connection returns.
 2. **Build → Authentication → Get started → Sign-in method → Email/Password → Enable → Save.**
 3. **Build → Firestore Database → Create database** → choose a location near you (e.g. `asia-south1`, Mumbai)
    → start in **production mode**.
-4. In Firestore open the **Rules** tab, delete everything, paste the contents of `firestore.rules`
+4. In Firestore open the **Rules** tab (and again whenever `firestore.rules` changes), delete everything, paste the contents of `firestore.rules`
    from this repository, and click **Publish**.
 5. **Project settings (gear icon) → Your apps → Android icon.** Package name must be exactly
    `edu.college.rc.faculty_attendance`. Click **Register app**, then **Download google-services.json**.
