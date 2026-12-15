@@ -96,7 +96,7 @@ jobs:
       - name: Raise Android SDK versions if needed
         run: |
           G=android/app/build.gradle.kts
-          sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(36, flutter.compileSdkVersion)|' $G
+          sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(37, flutter.compileSdkVersion)|' $G
           sed -i 's|minSdk = flutter.minSdkVersion|minSdk = maxOf(24, flutter.minSdkVersion)|' $G
           # Desugaring, needed by the reminders (flutter_local_notifications).
           grep -q 'isCoreLibraryDesugaringEnabled' $G || \
