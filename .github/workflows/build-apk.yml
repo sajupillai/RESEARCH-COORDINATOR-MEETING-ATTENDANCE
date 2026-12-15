@@ -5,6 +5,9 @@ on:
     branches: [main, master]
   workflow_dispatch:
 
+permissions:
+  contents: write   # lets the build publish the APK as a GitHub Release
+
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -94,3 +97,18 @@ jobs:
         with:
           name: RC-Attendance-APK-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      # One direct link for phones (no zip):
+      # https://github.com/<owner>/<repo>/releases/latest/download/RC-Attendance.apk
+      - name: Publish APK as a GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk RC-Attendance.apk
+          gh release create "build-$N" RC-Attendance.apk \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "RC Attendance build $N" \
+            --notes "Install on Android: open this page on the phone and tap RC-Attendance.apk." \
+            --latest
