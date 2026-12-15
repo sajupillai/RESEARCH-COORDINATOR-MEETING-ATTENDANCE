@@ -39,6 +39,7 @@ class AppUser {
   final String name;
   final String facultyCode;
   final String role; // coordinator | faculty
+  final bool reminders; // meeting reminder notifications on this user's phones
 
   const AppUser({
     required this.uid,
@@ -46,6 +47,7 @@ class AppUser {
     required this.name,
     required this.facultyCode,
     required this.role,
+    this.reminders = true,
   });
 
   bool get isCoordinator => role == 'coordinator';
@@ -58,6 +60,7 @@ class AppUser {
       name: (m['name'] as String?) ?? '',
       facultyCode: (m['facultyCode'] as String?) ?? '',
       role: (m['role'] as String?) ?? 'faculty',
+      reminders: (m['reminders'] as bool?) ?? true,
     );
   }
 }
@@ -117,6 +120,8 @@ class Session {
 
   Future<void> updateMyProfile({required String name, required String facultyCode}) =>
       users.doc(current!.uid).update({'name': name.trim(), 'facultyCode': normalizeCode(facultyCode)});
+
+  Future<void> setReminders(bool on) => users.doc(current!.uid).update({'reminders': on});
 
   Future<void> setRole(String uid, String role) => users.doc(uid).update({'role': role});
 }

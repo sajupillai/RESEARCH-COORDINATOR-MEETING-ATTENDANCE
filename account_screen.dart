@@ -40,6 +40,8 @@ class AccountButton extends StatelessWidget {
                 MaterialPageRoute(builder: (_) => HistoryScreen(facultyCode: u!.facultyCode)));
           case 'profile':
             showEditProfile(context);
+          case 'reminders':
+            Session.instance.setReminders(!(u?.reminders ?? true));
           case 'users':
             Navigator.push(context, MaterialPageRoute(builder: (_) => const UsersScreen()));
           case 'logout':
@@ -63,6 +65,14 @@ class AccountButton extends StatelessWidget {
               value: 'history', child: ListTile(leading: Icon(Icons.history), title: Text('My attendance'))),
         const PopupMenuItem(
             value: 'profile', child: ListTile(leading: Icon(Icons.edit), title: Text('Edit my details'))),
+        PopupMenuItem(
+          value: 'reminders',
+          child: ListTile(
+            leading: Icon((u?.reminders ?? true) ? Icons.notifications_active : Icons.notifications_off),
+            title: Text('Meeting reminders: ${(u?.reminders ?? true) ? 'On' : 'Off'}'),
+            subtitle: const Text('Day before and 1 hour before'),
+          ),
+        ),
         if (u?.isCoordinator ?? false)
           const PopupMenuItem(
               value: 'users', child: ListTile(leading: Icon(Icons.manage_accounts), title: Text('App users'))),

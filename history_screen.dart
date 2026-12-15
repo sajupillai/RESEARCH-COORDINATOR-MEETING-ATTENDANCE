@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import '../csv_utils.dart';
 import '../db.dart';
 import '../qr_parser.dart';
+import '../session.dart';
 import 'meeting_detail_screen.dart';
+import 'photo_widgets.dart';
 
 /// Attendance history of one faculty member: every meeting with
 /// Present / Late / Absent, plus totals and attendance %.
@@ -53,6 +55,18 @@ class HistoryScreenState extends State<HistoryScreen> {
     } catch (e) {
       if (mounted) setState(() => _error = e);
     }
+  }
+
+  /// Coordinators can set anyone's photo; faculty can set their own.
+  bool get _canSetPhoto {
+    final u = Session.instance.current;
+    if (u == null || widget.facultyCode.trim().isEmpty) return false;
+    return u.isCoordinator || normalizeCode(u.facultyCode) == normalizeCode(widget.facultyCode);
+  }
+
+  Future<void> _changePhoto(BuildContext context) async {
+    final has = await AppDb.instance.getPhoto(widget.facultyCode) != null;
+    if (context.mounted) await pickFacultyPhoto(context, widget.facultyCode, hasPhoto: has);
   }
 
   Future<void> _export(List<HistoryRow> rows) async {
@@ -116,6 +130,18 @@ class HistoryScreenState extends State<HistoryScreen> {
       padding: const EdgeInsets.only(bottom: 32),
       children: [
         ListTile(
+          leading: GestureDetector(
+            onTap: _canSetPhoto ? () => _changePhoto(context) : null,
+            child: Stack(clipBehavior: Clip.none, children: [
+              FacultyAvatar(code: widget.facultyCode, name: _faculty?.name ?? '', radius: 28),
+              if (_canSetPhoto)
+                const Positioned(
+                  right: -4,
+                  bottom: -4,
+                  child: CircleAvatar(radius: 11, child: Icon(Icons.camera_alt, size: 13)),
+                ),
+            ]),
+          ),
           title: Text(_faculty?.name ?? 'Faculty code ${widget.facultyCode}',
               style: const TextStyle(fontWeight: FontWeight.w600)),
           subtitle: Text([widget.facultyCode, if ((_faculty?.department ?? '').isNotEmpty) _faculty!.department]

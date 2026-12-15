@@ -32,6 +32,25 @@ void main() {
     expect(docIdForCode(' fac1 '), 'FAC1');
   });
 
+  test('editing minutes keeps the rest of the meeting', () {
+    final m = Meeting(id: 'm1', title: 'RC', start: DateTime(2026, 12, 20, 15), agenda: 'A');
+    final e = m.copyWith(minutes: 'Approved');
+    expect(e.id, 'm1');
+    expect(e.agenda, 'A');
+    expect(e.minutes, 'Approved');
+    expect(e.toMap()['startMs'], m.toMap()['startMs']);
+  });
+
+  test('departments list is sorted and distinct', () {
+    final list = [
+      const Faculty(code: 'A', name: 'a', department: 'ECE'),
+      const Faculty(code: 'B', name: 'b', department: 'CSE'),
+      const Faculty(code: 'C', name: 'c', department: 'ECE'),
+      const Faculty(code: 'D', name: 'd'),
+    ];
+    expect(departmentsOf(list), ['CSE', 'ECE']);
+  });
+
   test('faculty search matches code, name or department', () {
     const f = Faculty(code: 'FAC1', name: 'Dr. Anita Rao', department: 'CSE');
     expect(f.matches('anita'), isTrue);

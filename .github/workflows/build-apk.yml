@@ -17,11 +17,12 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart session.dart qr_parser.dart csv_utils.dart; do
+          for f in main.dart db.dart session.dart reminders.dart qr_parser.dart csv_utils.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
-                   login_screen.dart account_screen.dart history_screen.dart; do
+                   login_screen.dart account_screen.dart history_screen.dart \
+                   dashboard_tab.dart dept_filter.dart photo_widgets.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/
@@ -63,12 +64,44 @@ jobs:
           grep -q 'android.permission.CAMERA' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
           sed -i 's|android:label="[^"]*"|android:label="RC Attendance"|' $M
+          # Meeting reminders: survive reboots, and the receivers that show scheduled notifications.
+          grep -q 'RECEIVE_BOOT_COMPLETED' $M || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application|' $M
+          grep -q 'ScheduledNotificationReceiver' $M || python3 - "$M" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          r = '''
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+              </application>'''
+          s = s.replace('</application>', r, 1)
+          open(p, 'w').write(s)
+          PY
+          # Keep the launcher icon (used as the notification icon) in release builds.
+          mkdir -p android/app/src/main/res/raw
+          cat > android/app/src/main/res/raw/keep.xml <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@mipmap/ic_launcher" />
+          XML
+          cat $M
 
       - name: Raise Android SDK versions if needed
         run: |
           G=android/app/build.gradle.kts
           sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(36, flutter.compileSdkVersion)|' $G
           sed -i 's|minSdk = flutter.minSdkVersion|minSdk = maxOf(24, flutter.minSdkVersion)|' $G
+          # Desugaring, needed by the reminders (flutter_local_notifications).
+          grep -q 'isCoreLibraryDesugaringEnabled' $G || \
+            sed -i 's|compileOptions {|compileOptions {\n        isCoreLibraryDesugaringEnabled = true|' $G
+          grep -q 'desugar_jdk_libs' $G || printf '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n' >> $G
           cat $G
           # Android lint crashes on the Firebase plugins with this toolchain
           # (lintVitalAnalyzeRelease NoSuchMethodError). Skip it; it is only a check.

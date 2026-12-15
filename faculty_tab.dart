@@ -4,6 +4,8 @@ import '../csv_utils.dart';
 import '../db.dart';
 import '../qr_parser.dart';
 import 'account_screen.dart';
+import 'dept_filter.dart';
+import 'photo_widgets.dart';
 import 'history_screen.dart';
 
 class FacultyTab extends StatefulWidget {
@@ -17,6 +19,7 @@ class FacultyTabState extends State<FacultyTab> {
   // Live list: changes made on any coordinator's phone appear here at once.
   late final Stream<List<Faculty>> _stream = AppDb.instance.facultyStream();
   String _search = '';
+  String _dept = 'All';
 
   Future<void> _addOrEdit([Faculty? f]) async {
     final res = await showFacultyForm(context, existing: f);
@@ -88,7 +91,9 @@ class FacultyTabState extends State<FacultyTab> {
       stream: _stream,
       builder: (context, snap) {
         final all = snap.data ?? const <Faculty>[];
-        final list = all.where((f) => f.matches(_search)).toList();
+        final depts = departmentsOf(all);
+        if (!depts.contains(_dept)) _dept = 'All';
+        final list = all.where((f) => f.matches(_search) && inDept(f.department, _dept)).toList();
         return Scaffold(
           appBar: AppBar(
             title: Text('Faculty (${all.length})'),
@@ -122,6 +127,7 @@ class FacultyTabState extends State<FacultyTab> {
                 onChanged: (v) => setState(() => _search = v),
               ),
             ),
+            DeptFilter(departments: depts, selected: _dept, onChanged: (d) => setState(() => _dept = d)),
             Expanded(
               child: snap.hasError
                   ? Center(child: Text('Could not load faculty: ${snap.error}'))
@@ -144,8 +150,7 @@ class FacultyTabState extends State<FacultyTab> {
                               itemBuilder: (_, i) {
                                 final f = list[i];
                                 return ListTile(
-                                  leading: CircleAvatar(
-                                      child: Text(f.name.isEmpty ? '?' : f.name[0].toUpperCase())),
+                                  leading: FacultyAvatar(code: f.code, name: f.name),
                                   title: Text(f.name),
                                   subtitle:
                                       Text([f.code, if (f.department.isNotEmpty) f.department].join('  •  ')),
@@ -225,6 +230,24 @@ class _FacultyFormState extends State<_FacultyForm> {
         key: _key,
         child: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, children: [
+            if (editing)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 8),
+                child: Row(children: [
+                  FacultyAvatar(code: widget.existing!.code, name: widget.existing!.name, radius: 32),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: OutlinedButton.icon(
+                      onPressed: () async {
+                        final has = await AppDb.instance.getPhoto(widget.existing!.code) != null;
+                        if (context.mounted) await pickFacultyPhoto(context, widget.existing!.code, hasPhoto: has);
+                      },
+                      icon: const Icon(Icons.add_a_photo),
+                      label: const Text('Photo'),
+                    ),
+                  ),
+                ]),
+              ),
             TextFormField(
               controller: _code,
               enabled: !editing, // code is the key; delete & re-add to change it

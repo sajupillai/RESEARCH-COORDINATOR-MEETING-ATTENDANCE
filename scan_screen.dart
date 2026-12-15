@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../db.dart';
 import '../qr_parser.dart';
+import 'photo_widgets.dart';
 import 'faculty_tab.dart';
 
 /// Continuous scanner: keep showing ID cards one after another.
@@ -306,11 +307,22 @@ class _ResultPanel extends StatelessWidget {
             Text(title, style: TextStyle(color: color, fontSize: 24, fontWeight: FontWeight.bold)),
           ]),
           const SizedBox(height: 8),
-          if (r.faculty != null)
-            Text(r.faculty!.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
-          Text('Code: ${r.code}'
-              '${r.faculty != null && r.faculty!.department.isNotEmpty ? '   •   ${r.faculty!.department}' : ''}'),
-          if (t.isNotEmpty) Text(r.outcome == MarkOutcome.duplicate ? 'First scanned at $t' : 'Time: $t'),
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            // Photo, so the coordinator can check it is the right person.
+            if (r.faculty != null) ...[
+              FacultyAvatar(key: ValueKey(r.code), code: r.code, name: r.faculty!.name, radius: 36),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                if (r.faculty != null)
+                  Text(r.faculty!.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w600)),
+                Text('Code: ${r.code}'
+                    '${r.faculty != null && r.faculty!.department.isNotEmpty ? '   •   ${r.faculty!.department}' : ''}'),
+                if (t.isNotEmpty) Text(r.outcome == MarkOutcome.duplicate ? 'First scanned at $t' : 'Time: $t'),
+              ]),
+            ),
+          ]),
           const SizedBox(height: 6),
           Text('Code read: $raw',
               maxLines: 3,

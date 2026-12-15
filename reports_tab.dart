@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../csv_utils.dart';
 import '../db.dart';
 import 'account_screen.dart';
+import 'dept_filter.dart';
 import 'history_screen.dart';
 
 /// Attendance percentage of every faculty member across all meetings.
@@ -16,6 +17,7 @@ class ReportsTab extends StatefulWidget {
 class ReportsTabState extends State<ReportsTab> {
   List<FacultySummary> _rows = [];
   bool _lowFirst = false;
+  String _dept = 'All';
   bool _loading = true;
   Object? _error;
 
@@ -53,10 +55,12 @@ class ReportsTabState extends State<ReportsTab> {
     }
   }
 
+  List<FacultySummary> get _shown => [for (final r in _rows) if (inDept(r.faculty.department, _dept)) r];
+
   Future<void> _export() async {
-    await shareCsv('Faculty_Attendance_Summary.csv', [
+    await shareCsv(_dept == 'All' ? 'Faculty_Attendance_Summary.csv' : 'Faculty_Attendance_$_dept.csv', [
       ['Faculty Code', 'Name', 'Department', 'Meetings attended', 'Late', 'Total meetings', 'Attendance %'],
-      for (final s in _rows)
+      for (final s in _shown)
         [
           s.faculty.code,
           s.faculty.name,
@@ -97,13 +101,20 @@ class ReportsTabState extends State<ReportsTab> {
               ? Center(child: TextButton(onPressed: reload, child: Text('Could not load reports. Tap to retry.\n$_error')))
           : _rows.isEmpty
           ? const Center(child: Text('Add faculty and hold meetings to see reports.'))
-          : RefreshIndicator(
+          : Column(children: [
+              DeptFilter(
+                departments: departmentsOf(_rows.map((r) => r.faculty)),
+                selected: _dept,
+                onChanged: (d) => setState(() => _dept = d),
+              ),
+              if (_dept != 'All') _deptSummary(),
+              Expanded(child: RefreshIndicator(
               onRefresh: reload,
               child: ListView.builder(
                 physics: const AlwaysScrollableScrollPhysics(),
-                itemCount: _rows.length,
+                itemCount: _shown.length,
                 itemBuilder: (_, i) {
-                  final s = _rows[i];
+                  final s = _shown[i];
                   final c = _color(s.percent);
                   return ListTile(
                     title: Text(s.faculty.name),
@@ -124,7 +135,19 @@ class ReportsTabState extends State<ReportsTab> {
                   );
                 },
               ),
-            ),
+            )),
+            ]),
+    );
+  }
+
+  Widget _deptSummary() {
+    final rows = _shown;
+    final avg = rows.isEmpty ? 0.0 : rows.map((r) => r.percent).reduce((a, b) => a + b) / rows.length;
+    return ListTile(
+      dense: true,
+      title: Text('$_dept: ${rows.length} faculty'),
+      trailing: Text('Average ${avg.toStringAsFixed(0)}%',
+          style: TextStyle(fontWeight: FontWeight.bold, color: _color(avg))),
     );
   }
 }

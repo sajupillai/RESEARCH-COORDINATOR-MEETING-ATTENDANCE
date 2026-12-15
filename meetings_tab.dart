@@ -1,7 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'dart:async';
+
 import '../db.dart';
+import '../reminders.dart';
 import '../session.dart';
 import 'account_screen.dart';
 import 'meeting_detail_screen.dart';
@@ -15,6 +18,20 @@ class MeetingsTab extends StatefulWidget {
 
 class MeetingsTabState extends State<MeetingsTab> {
   late final Stream<List<Meeting>> _stream = AppDb.instance.meetingsStream();
+  StreamSubscription<List<Meeting>>? _reminderSub;
+
+  @override
+  void initState() {
+    super.initState();
+    // Keep this phone's meeting reminders in step with the meeting list.
+    _reminderSub = AppDb.instance.meetingsStream().listen(Reminders.instance.sync, onError: (Object _) {});
+  }
+
+  @override
+  void dispose() {
+    _reminderSub?.cancel();
+    super.dispose();
+  }
 
   Future<void> _newMeeting() async {
     final m = await showMeetingForm(context);
@@ -118,6 +135,7 @@ class _MeetingFormState extends State<_MeetingForm> {
   late final TextEditingController _title;
   late final TextEditingController _venue;
   late final TextEditingController _late;
+  late final TextEditingController _agenda;
   late DateTime _start;
 
   @override
@@ -127,6 +145,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     _title = TextEditingController(text: e?.title ?? 'Research Coordinators Meeting');
     _venue = TextEditingController(text: e?.venue ?? '');
     _late = TextEditingController(text: '${e?.lateAfterMinutes ?? 10}');
+    _agenda = TextEditingController(text: e?.agenda ?? '');
     final now = DateTime.now();
     _start = e?.start ?? DateTime(now.year, now.month, now.day, now.hour, now.minute);
   }
@@ -136,6 +155,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     _title.dispose();
     _venue.dispose();
     _late.dispose();
+    _agenda.dispose();
     super.dispose();
   }
 
@@ -201,6 +221,16 @@ class _MeetingFormState extends State<_MeetingForm> {
               ),
               validator: (v) => int.tryParse(v ?? '') == null ? 'Enter a number' : null,
             ),
+            TextFormField(
+              controller: _agenda,
+              minLines: 2,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Agenda (optional)',
+                hintText: '1. Review of research proposals\n2. ...',
+              ),
+            ),
           ]),
         ),
       ),
@@ -217,6 +247,10 @@ class _MeetingFormState extends State<_MeetingForm> {
                 venue: _venue.text.trim(),
                 start: _start,
                 lateAfterMinutes: int.parse(_late.text.trim()),
+                agenda: _agenda.text.trim(),
+                // Minutes and link are edited on the meeting screen; keep them.
+                minutes: widget.existing?.minutes ?? '',
+                link: widget.existing?.link ?? '',
               ),
             );
           },

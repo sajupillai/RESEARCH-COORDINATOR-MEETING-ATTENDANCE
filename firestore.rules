@@ -58,5 +58,17 @@ service cloud.firestore {
       allow read: if signedIn();
       allow write: if isCoordinator();
     }
+
+    // Faculty photos: coordinators set anyone's; faculty can set their own.
+    function myCode() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;
+    }
+    match /photos/{id} {
+      allow read: if signedIn();
+      allow create, update: if isCoordinator()
+        || (signedIn() && request.resource.data.code == myCode());
+      allow delete: if isCoordinator()
+        || (signedIn() && resource.data.code == myCode());
+    }
   }
 }

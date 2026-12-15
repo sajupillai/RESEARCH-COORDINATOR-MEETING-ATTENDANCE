@@ -2,7 +2,9 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
 
+import 'reminders.dart';
 import 'screens/account_screen.dart';
+import 'screens/dashboard_tab.dart';
 import 'screens/faculty_tab.dart';
 import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
@@ -91,14 +93,29 @@ class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   final _reportsKey = GlobalKey<ReportsTabState>();
   final _historyKey = GlobalKey<HistoryScreenState>();
+  final _dashboardKey = GlobalKey<DashboardTabState>();
+
+  @override
+  void initState() {
+    super.initState();
+    Reminders.instance.setEnabled(widget.user.reminders);
+  }
+
+  @override
+  void didUpdateWidget(HomeScreen old) {
+    super.didUpdateWidget(old);
+    if (old.user.reminders != widget.user.reminders) {
+      Reminders.instance.setEnabled(widget.user.reminders);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final u = widget.user;
     const account = [AccountButton(), SizedBox(width: 8)];
 
-    // Coordinators: Meetings, Faculty, Reports.
-    // Faculty: Meetings (view only), Reports, My attendance.
+    // Coordinators: Meetings, Faculty, Dashboard, Reports.
+    // Faculty: Meetings (view only), Dashboard, Reports, My attendance.
     final tabs = <(Widget, NavigationDestination)>[
       (
         const MeetingsTab(),
@@ -109,6 +126,10 @@ class _HomeScreenState extends State<HomeScreen> {
           const FacultyTab(),
           const NavigationDestination(icon: Icon(Icons.badge), label: 'Faculty'),
         ),
+      (
+        DashboardTab(key: _dashboardKey),
+        const NavigationDestination(icon: Icon(Icons.insights), label: 'Dashboard'),
+      ),
       (
         ReportsTab(key: _reportsKey),
         const NavigationDestination(icon: Icon(Icons.bar_chart), label: 'Reports'),
@@ -130,6 +151,7 @@ class _HomeScreenState extends State<HomeScreen> {
           // Meetings and Faculty update live; these two are refreshed on open.
           if (tabs[i].$1 is ReportsTab) _reportsKey.currentState?.reload();
           if (tabs[i].$1 is HistoryScreen) _historyKey.currentState?.reload();
+          if (tabs[i].$1 is DashboardTab) _dashboardKey.currentState?.reload();
         },
         destinations: [for (final t in tabs) t.$2],
       ),

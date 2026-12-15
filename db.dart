@@ -1,6 +1,9 @@
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart';
 
 import 'qr_parser.dart';
 
@@ -11,9 +14,10 @@ import 'qr_parser.dart';
 //
 // Collections:
 //   faculty/{id}      code, name, department, phone
-//   meetings/{id}     title, venue, startMs, lateAfterMin, presentCount
+//   meetings/{id}     title, venue, startMs, lateAfterMin, presentCount, agenda, minutes, link
 //   attendance/{id}   meetingId, facultyCode, name, department, scanMs, status, method
-//   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty')
+//   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty'), reminders
+//   photos/{id}       code, data (small JPEG, base64), updatedMs
 //   config/app        firstCoordinator (set once, by the very first account)
 
 /// Firestore document ids cannot contain "/", but faculty codes can (e.g. KCE/123).
@@ -60,6 +64,9 @@ class Meeting {
   final DateTime start;
   final int lateAfterMinutes; // scans after start + this are marked "Late"
   final int presentCount;
+  final String agenda; // shared before the meeting
+  final String minutes; // written after the meeting
+  final String link; // optional link to a PDF / Drive file (agenda or minutes)
 
   const Meeting({
     this.id,
@@ -68,7 +75,22 @@ class Meeting {
     required this.start,
     this.lateAfterMinutes = 10,
     this.presentCount = 0,
+    this.agenda = '',
+    this.minutes = '',
+    this.link = '',
   });
+
+  Meeting copyWith({String? agenda, String? minutes, String? link}) => Meeting(
+        id: id,
+        title: title,
+        venue: venue,
+        start: start,
+        lateAfterMinutes: lateAfterMinutes,
+        presentCount: presentCount,
+        agenda: agenda ?? this.agenda,
+        minutes: minutes ?? this.minutes,
+        link: link ?? this.link,
+      );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
 
@@ -77,6 +99,9 @@ class Meeting {
         'venue': venue,
         'startMs': start.millisecondsSinceEpoch,
         'lateAfterMin': lateAfterMinutes,
+        'agenda': agenda,
+        'minutes': minutes,
+        'link': link,
       };
 
   factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -88,6 +113,9 @@ class Meeting {
       start: DateTime.fromMillisecondsSinceEpoch((m['startMs'] as num?)?.toInt() ?? 0),
       lateAfterMinutes: (m['lateAfterMin'] as num?)?.toInt() ?? 10,
       presentCount: (m['presentCount'] as num?)?.toInt() ?? 0,
+      agenda: (m['agenda'] as String?) ?? '',
+      minutes: (m['minutes'] as String?) ?? '',
+      link: (m['link'] as String?) ?? '',
     );
   }
 }
@@ -340,6 +368,60 @@ class AppDb {
     ];
   }
 
+  /// Everything the Dashboard needs, in one go.
+  Future<DashboardData> dashboard() async {
+    final results = await Future.wait([allMeetings(), allFaculty(), _attendance.get()]);
+    return DashboardData(
+      results[0] as List<Meeting>,
+      results[1] as List<Faculty>,
+      _entriesFrom(results[2] as QuerySnapshot<Map<String, dynamic>>),
+    );
+  }
+
+  // ---------------- Photos ----------------
+  // Small compressed photos (about 20 KB) kept in Firestore, so no paid
+  // Firebase Storage is needed. Cached in memory while the app is open.
+
+  CollectionReference<Map<String, dynamic>> get _photos => _fs.collection('photos');
+  final Map<String, Uint8List?> _photoCache = {};
+
+  /// Goes up whenever a photo changes, so photos on screen refresh.
+  final ValueNotifier<int> photoVersion = ValueNotifier(0);
+
+  Future<Uint8List?> getPhoto(String code) async {
+    final c = normalizeCode(code);
+    if (c.isEmpty) return null;
+    if (_photoCache.containsKey(c)) return _photoCache[c];
+    try {
+      final d = await _photos.doc(docIdForCode(c)).get();
+      final m = d.data();
+      final bytes = (m != null && m['code'] == c && m['data'] is String)
+          ? base64Decode(m['data'] as String)
+          : null;
+      return _photoCache[c] = bytes;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> savePhoto(String code, Uint8List jpeg) async {
+    final c = normalizeCode(code);
+    _photoCache[c] = jpeg;
+    photoVersion.value++;
+    await _commit(_photos.doc(docIdForCode(c)).set({
+      'code': c,
+      'data': base64Encode(jpeg),
+      'updatedMs': DateTime.now().millisecondsSinceEpoch,
+    }));
+  }
+
+  Future<void> deletePhoto(String code) async {
+    final c = normalizeCode(code);
+    _photoCache[c] = null;
+    photoVersion.value++;
+    await _commit(_photos.doc(docIdForCode(c)).delete());
+  }
+
   /// Every meeting, newest first, with this faculty member's status in it.
   Future<List<HistoryRow>> historyFor(String code) async {
     final c = normalizeCode(code);
@@ -349,3 +431,19 @@ class AppDb {
     return [for (final m in meetings) HistoryRow(m, byMeeting[m.id])];
   }
 }
+
+class DashboardData {
+  final List<Meeting> meetings; // newest first
+  final List<Faculty> faculty;
+  final List<AttendanceEntry> attendance;
+
+  const DashboardData(this.meetings, this.faculty, this.attendance);
+
+  /// Sorted, distinct department names ("" left out).
+  List<String> get departments =>
+      ({for (final f in faculty) if (f.department.trim().isNotEmpty) f.department.trim()}.toList()..sort());
+}
+
+/// Sorted distinct departments of a faculty list.
+List<String> departmentsOf(Iterable<Faculty> list) =>
+    ({for (final f in list) if (f.department.trim().isNotEmpty) f.department.trim()}.toList()..sort());
