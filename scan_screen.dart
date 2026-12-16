@@ -190,7 +190,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   Widget _cameraError(BuildContext context, MobileScannerException error) {
     final msg = switch (error.errorCode) {
       MobileScannerErrorCode.permissionDenied =>
-        'Camera permission is off.\nOpen Settings → Apps → RC Attendance → Permissions → Camera → Allow.',
+        'Camera permission is off.\nOpen Settings → Apps → KIT SM RC → Permissions → Camera → Allow.',
       MobileScannerErrorCode.unsupported => 'This phone does not support camera scanning.',
       _ => 'Camera could not start.\nClose other apps using the camera, then tap Retry.',
     };

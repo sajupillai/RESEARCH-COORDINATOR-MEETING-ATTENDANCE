@@ -81,7 +81,7 @@ class _LoginScreenState extends State<LoginScreen> {
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   Icon(Icons.how_to_reg, size: 64, color: scheme.primary),
                   const SizedBox(height: 8),
-                  Text('RC Meeting Attendance',
+                  Text('KIT SM RC',
                       textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),
                   const SizedBox(height: 4),
                   Text(_signUp ? 'Create your account' : 'Log in to continue',
@@ -262,7 +262,7 @@ class FirebaseSetupNeededScreen extends StatelessWidget {
                   const SizedBox(height: 12),
                   const Text(
                     'If the reason says the file was not found, this APK is an older build. '
-                    'Download the newest "RC-Attendance-APK-build-…" from the Actions tab on GitHub.',
+                    'Download the newest "KIT-SM-RC-APK-build-…" from the Actions tab on GitHub.',
                     textAlign: TextAlign.center,
                   ),
                 ]),

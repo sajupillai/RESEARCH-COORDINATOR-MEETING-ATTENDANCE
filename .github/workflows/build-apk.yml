@@ -60,15 +60,15 @@ jobs:
             flutter create --platforms=android,web --org edu.college.rc --project-name faculty_attendance .
           fi
           # Browser tab title and install name for the web version
-          sed -i 's|<title>[^<]*</title>|<title>RC Attendance</title>|' web/index.html
-          sed -i 's|"name": "[^"]*"|"name": "RC Meeting Attendance"|; s|"short_name": "[^"]*"|"short_name": "RC Attendance"|' web/manifest.json
+          sed -i 's|<title>[^<]*</title>|<title>KIT SM RC</title>|' web/index.html
+          sed -i 's|"name": "[^"]*"|"name": "KIT SM RC"|; s|"short_name": "[^"]*"|"short_name": "KIT SM RC"|' web/manifest.json
 
       - name: Camera permission and app name
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.CAMERA' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
-          sed -i 's|android:label="[^"]*"|android:label="RC Attendance"|' $M
+          sed -i 's|android:label="[^"]*"|android:label="KIT SM RC"|' $M
           # Meeting reminders: survive reboots, and the receivers that show scheduled notifications.
           grep -q 'RECEIVE_BOOT_COMPLETED' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application|' $M
@@ -150,22 +150,24 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RC-Attendance-APK-build-${{ github.run_number }}
+          name: KIT-SM-RC-APK-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
 
       # One direct link for phones (no zip):
-      # https://github.com/<owner>/<repo>/releases/latest/download/RC-Attendance.apk
+      # https://github.com/<owner>/<repo>/releases/latest/download/KIT-SM-RC.apk
+      # (RC-Attendance.apk is kept too, so links shared earlier keep working)
       - name: Publish APK as a GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           N=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk KIT-SM-RC.apk
           cp build/app/outputs/flutter-apk/app-release.apk RC-Attendance.apk
-          gh release create "build-$N" RC-Attendance.apk \
+          gh release create "build-$N" KIT-SM-RC.apk RC-Attendance.apk \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "RC Attendance build $N" \
-            --notes "Install on Android: open this page on the phone and tap RC-Attendance.apk." \
+            --title "KIT SM RC build $N" \
+            --notes "Install on Android: open this page on the phone and tap KIT-SM-RC.apk." \
             --latest
 
       # Web version for laptops: https://<owner>.github.io/<repo>/
