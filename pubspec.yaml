@@ -1,5 +1,5 @@
 name: faculty_attendance
-description: Research coordinator meeting attendance using the faculty ID card QR code (faculty code).
+description: Research coordinator meeting attendance using the faculty ID card QR code, shared through Firebase.
 publish_to: 'none'
 version: 1.0.0+1
 
@@ -9,11 +9,22 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
-  mobile_scanner: ^6.0.7     # QR scanning with the camera (BSD-3)
-  sqflite: ^2.4.2            # Offline SQLite database on the phone (BSD-2)
-  path: ^1.9.0
+  mobile_scanner: ^7.2.0     # QR scanning with the camera (BSD-3). v7 fixes black-screen start-up bugs
+  firebase_core: ^5.0.0      # Firebase (shared online database + login)
+  firebase_auth: ^7.0.0      # Email/password login and logout
+  cloud_firestore: ^7.0.0    # Shared live data for every phone, with offline cache
+  flutter_local_notifications: ^23.2.0  # Meeting reminders on the phone
+  timezone: ^0.11.0          # Times for scheduled reminders
+  image_picker: ^1.2.4       # Faculty photos (camera or gallery)
+  geolocator: ^14.2.0        # GPS position for geotagged meeting photos
+  geocoding: ^5.1.0          # Address from the GPS position
+  image: ^4.9.1              # Stamps date, time and place on the photo
+  url_launcher: ^6.3.3       # Open Google Maps and document links
+  file_picker: ^12.0.0       # Choose the Excel/CSV file to import
+  archive: ^4.0.9            # Read .xlsx files (they are zip files)
+  xml: ^7.0.1                # Read the sheets inside .xlsx files
   path_provider: ^2.1.5
-  share_plus: ^10.1.4        # Share exported CSV via WhatsApp / Gmail / Drive
+  share_plus: ^13.3.1        # Share exported CSV via WhatsApp / Gmail / Drive
   intl: ^0.20.2              # Date formatting
 
 dev_dependencies:
@@ -23,3 +34,6 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    # The build copies google-services.json (from the repo root) into this folder.
+    - assets/firebase/

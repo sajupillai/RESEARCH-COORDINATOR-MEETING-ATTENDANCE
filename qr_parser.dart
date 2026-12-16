@@ -1,4 +1,5 @@
-/// Turns the raw text inside a faculty ID card QR code into a faculty code.
+/// Turns the raw text from a faculty ID card barcode or QR code into a faculty code.
+/// (A plain barcode usually holds just the code, e.g. "FAC1023" or "1023".)
 ///
 /// College ID QR codes come in different formats. This handles the common ones:
 ///   1. Plain code ............ "FAC1023"

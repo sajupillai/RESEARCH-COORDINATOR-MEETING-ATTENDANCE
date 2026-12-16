@@ -1,0 +1,91 @@
+rules_version = '2';
+
+// Security rules for RC Meeting Attendance.
+// Paste this whole file into Firebase console -> Firestore Database -> Rules -> Publish.
+//
+// - Only logged-in users can read anything.
+// - Only coordinators can add or change faculty, meetings and attendance.
+// - The very first account becomes the coordinator; everyone else starts as faculty.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isCoordinator() {
+      return signedIn()
+        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'coordinator';
+    }
+
+    match /users/{uid} {
+      allow read: if signedIn();
+      // Create your own profile: as faculty, or as coordinator only when you are
+      // the very first account (config/app is created in the same write).
+      allow create: if signedIn() && request.auth.uid == uid && (
+        request.resource.data.role == 'faculty' ||
+        (request.resource.data.role == 'coordinator'
+          && !exists(/databases/$(database)/documents/config/app)
+          && existsAfter(/databases/$(database)/documents/config/app))
+      );
+      // Coordinators can change anyone (e.g. promote to coordinator).
+      // Everyone can edit their own name/code but not their own role.
+      allow update: if isCoordinator()
+        || (signedIn() && request.auth.uid == uid && request.resource.data.role == resource.data.role);
+      allow delete: if isCoordinator();
+    }
+
+    match /config/app {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.firstCoordinator == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'coordinator';
+      allow update, delete: if false;
+    }
+
+    match /faculty/{id} {
+      allow read: if signedIn();
+      allow write: if isCoordinator();
+    }
+
+    match /meetings/{id} {
+      allow read: if signedIn();
+      allow write: if isCoordinator();
+    }
+
+    match /attendance/{id} {
+      allow read: if signedIn();
+      allow write: if isCoordinator();
+    }
+
+    // Funding calls: coordinators manage them; anyone can mark only
+    // themselves as "applying".
+    match /fundingCalls/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isCoordinator();
+      allow update: if isCoordinator() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applying'])
+        && request.resource.data.applying.diff(resource.data.applying).affectedKeys().hasOnly([request.auth.uid]));
+    }
+
+    // Geotagged meeting photos: everyone reads, coordinators add/remove.
+    match /meetingPhotos/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isCoordinator();
+      allow update: if false;
+    }
+
+    // Faculty photos: coordinators set anyone's; faculty can set their own.
+    function myCode() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;
+    }
+    match /photos/{id} {
+      allow read: if signedIn();
+      allow create, update: if isCoordinator()
+        || (signedIn() && request.resource.data.code == myCode());
+      allow delete: if isCoordinator()
+        || (signedIn() && resource.data.code == myCode());
+    }
+  }
+}

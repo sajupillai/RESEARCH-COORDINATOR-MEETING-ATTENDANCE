@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import 'dart:async';
+
 import '../db.dart';
+import '../notices.dart';
+import '../reminders.dart';
+import '../session.dart';
+import 'account_screen.dart';
+import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
 
 class MeetingsTab extends StatefulWidget {
@@ -12,22 +19,23 @@ class MeetingsTab extends StatefulWidget {
 }
 
 class MeetingsTabState extends State<MeetingsTab> {
-  List<Meeting> _meetings = [];
-  bool _loading = true;
+  late final Stream<List<Meeting>> _stream = AppDb.instance.meetingsStream();
+  StreamSubscription<List<Meeting>>? _reminderSub;
 
   @override
   void initState() {
     super.initState();
-    reload();
+    // Keep this phone's reminders and the 🔔 list in step with the meeting list.
+    _reminderSub = AppDb.instance.meetingsStream().listen((list) {
+      Reminders.instance.sync(list);
+      NoticeCenter.instance.update(list);
+    }, onError: (Object _) {});
   }
 
-  Future<void> reload() async {
-    final list = await AppDb.instance.allMeetings();
-    if (!mounted) return;
-    setState(() {
-      _meetings = list;
-      _loading = false;
-    });
+  @override
+  void dispose() {
+    _reminderSub?.cancel();
+    super.dispose();
   }
 
   Future<void> _newMeeting() async {
@@ -37,51 +45,58 @@ class MeetingsTabState extends State<MeetingsTab> {
     if (!mounted) return;
     await Navigator.push(
         context, MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: id)));
-    reload();
   }
 
   @override
   Widget build(BuildContext context) {
     final fmt = DateFormat('EEE, d MMM yyyy • h:mm a');
+    final canEdit = Session.instance.current?.isCoordinator ?? false;
     return Scaffold(
-      appBar: AppBar(title: const Text('RC Meetings')),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: _newMeeting,
-        icon: const Icon(Icons.add),
-        label: const Text('New meeting'),
+      appBar: AppBar(
+        title: const Text('RC Meetings'),
+        actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
-      body: _loading
-          ? const Center(child: CircularProgressIndicator())
-          : _meetings.isEmpty
-              ? const _Empty(
-                  icon: Icons.event_available,
-                  text: 'No meetings yet.\nAdd faculty in the Faculty tab, then tap “New meeting”.')
-              : RefreshIndicator(
-                  onRefresh: reload,
-                  child: ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 96),
-                    itemCount: _meetings.length,
-                    separatorBuilder: (_, __) => const Divider(height: 1),
-                    itemBuilder: (_, i) {
-                      final m = _meetings[i];
-                      return ListTile(
-                        leading: CircleAvatar(child: Text('${m.presentCount}')),
-                        title: Text(m.title),
-                        subtitle: Text([fmt.format(m.start), if (m.venue.isNotEmpty) m.venue]
-                            .join('\n')),
-                        isThreeLine: m.venue.isNotEmpty,
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () async {
-                          await Navigator.push(
-                              context,
-                              MaterialPageRoute(
-                                  builder: (_) => MeetingDetailScreen(meetingId: m.id!)));
-                          reload();
-                        },
-                      );
-                    },
-                  ),
-                ),
+      floatingActionButton: canEdit
+          ? FloatingActionButton.extended(
+              onPressed: _newMeeting,
+              icon: const Icon(Icons.add),
+              label: const Text('New meeting'),
+            )
+          : null,
+      body: StreamBuilder<List<Meeting>>(
+        stream: _stream,
+        builder: (context, snap) {
+          if (snap.hasError) {
+            return _Empty(icon: Icons.cloud_off, text: 'Could not load meetings.\n${snap.error}');
+          }
+          if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+          final meetings = snap.data!;
+          if (meetings.isEmpty) {
+            return _Empty(
+                icon: Icons.event_available,
+                text: canEdit
+                    ? 'No meetings yet.\nAdd faculty in the Faculty tab, then tap “New meeting”.'
+                    : 'No meetings yet.\nMeetings appear here as soon as a coordinator creates them.');
+          }
+          return ListView.separated(
+            padding: const EdgeInsets.only(bottom: 96),
+            itemCount: meetings.length,
+            separatorBuilder: (_, __) => const Divider(height: 1),
+            itemBuilder: (_, i) {
+              final m = meetings[i];
+              return ListTile(
+                leading: CircleAvatar(child: Text('${m.presentCount}')),
+                title: Text(m.title),
+                subtitle: Text([fmt.format(m.start), if (m.venue.isNotEmpty) m.venue].join('\n')),
+                isThreeLine: m.venue.isNotEmpty,
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () => Navigator.push(context,
+                    MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: m.id!))),
+              );
+            },
+          );
+        },
+      ),
     );
   }
 }
@@ -125,6 +140,7 @@ class _MeetingFormState extends State<_MeetingForm> {
   late final TextEditingController _title;
   late final TextEditingController _venue;
   late final TextEditingController _late;
+  late final TextEditingController _agenda;
   late DateTime _start;
 
   @override
@@ -134,6 +150,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     _title = TextEditingController(text: e?.title ?? 'Research Coordinators Meeting');
     _venue = TextEditingController(text: e?.venue ?? '');
     _late = TextEditingController(text: '${e?.lateAfterMinutes ?? 10}');
+    _agenda = TextEditingController(text: e?.agenda ?? '');
     final now = DateTime.now();
     _start = e?.start ?? DateTime(now.year, now.month, now.day, now.hour, now.minute);
   }
@@ -143,6 +160,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     _title.dispose();
     _venue.dispose();
     _late.dispose();
+    _agenda.dispose();
     super.dispose();
   }
 
@@ -208,6 +226,16 @@ class _MeetingFormState extends State<_MeetingForm> {
               ),
               validator: (v) => int.tryParse(v ?? '') == null ? 'Enter a number' : null,
             ),
+            TextFormField(
+              controller: _agenda,
+              minLines: 2,
+              maxLines: 6,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: const InputDecoration(
+                labelText: 'Agenda (optional)',
+                hintText: '1. Review of research proposals\n2. ...',
+              ),
+            ),
           ]),
         ),
       ),
@@ -224,6 +252,10 @@ class _MeetingFormState extends State<_MeetingForm> {
                 venue: _venue.text.trim(),
                 start: _start,
                 lateAfterMinutes: int.parse(_late.text.trim()),
+                agenda: _agenda.text.trim(),
+                // Minutes and link are edited on the meeting screen; keep them.
+                minutes: widget.existing?.minutes ?? '',
+                link: widget.existing?.link ?? '',
               ),
             );
           },

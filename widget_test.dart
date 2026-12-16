@@ -1,4 +1,9 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:faculty_attendance/csv_utils.dart';
+import 'package:faculty_attendance/db.dart';
+import 'package:faculty_attendance/screens/funding_import.dart';
 import 'package:faculty_attendance/qr_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -23,6 +28,96 @@ void main() {
 
   test('separated fields', () {
     expect(extractFacultyCode('FAC1023|Dr. A Kumar|CSE'), 'FAC1023');
+  });
+
+  test('faculty codes with "/" make valid Firestore document ids', () {
+    expect(docIdForCode('kce/123'), 'KCE%2F123');
+    expect(attendanceId('m1', 'KCE/123'), 'm1_KCE%2F123');
+    expect(docIdForCode(' fac1 '), 'FAC1');
+  });
+
+  test('editing minutes keeps the rest of the meeting', () {
+    final m = Meeting(id: 'm1', title: 'RC', start: DateTime(2026, 12, 20, 15), agenda: 'A');
+    final e = m.copyWith(minutes: 'Approved');
+    expect(e.id, 'm1');
+    expect(e.agenda, 'A');
+    expect(e.minutes, 'Approved');
+    expect(e.toMap()['startMs'], m.toMap()['startMs']);
+  });
+
+  test('funding call days left, open/closed and always open', () {
+    final n = DateTime.now();
+    final soon = FundingCall(agency: 'DST', title: 'X', deadline: DateTime(n.year, n.month, n.day + 3, 23, 59));
+    expect(soon.daysLeft, 3);
+    expect(soon.isOpen, isTrue);
+    final past = FundingCall(agency: 'DST', title: 'Y', deadline: n.subtract(const Duration(days: 2)));
+    expect(past.isOpen, isFalse);
+    const always = FundingCall(agency: 'BIRAC', title: 'ETA');
+    expect(always.alwaysOpen, isTrue);
+    expect(always.isOpen, isTrue);
+    expect(always.daysLeft, isNull);
+    expect(always.toMap()['alwaysOpen'], isTrue);
+    final list = [always, past, soon]..sort(AppDb.compareCalls);
+    expect(list.map((c) => c.title), ['Y', 'X', 'ETA']);
+  });
+
+  test('deadline formats from the KIT call list are understood', () {
+    DateTime? d(String s) => parseDeadline(s).date;
+    expect(d('11.12.2026'), DateTime(2026, 12, 11, 23, 59));
+    expect(d('16-12-2026'), DateTime(2026, 12, 16, 23, 59));
+    expect(d('31/07/2027'), DateTime(2027, 7, 31, 23, 59));
+    expect(d('22 December 2026'), DateTime(2026, 12, 22, 23, 59));
+    expect(d('31st Jan 2027.'), DateTime(2027, 1, 31, 23, 59));
+    expect(d('Jan. 20, 2027'), DateTime(2027, 1, 20, 23, 59));
+    expect(d('4 March 2027'), DateTime(2027, 3, 4, 23, 59));
+    expect(d('26.2.2027'), DateTime(2027, 2, 26, 23, 59));
+    expect(d('#serial:46387'), DateTime(2026, 12, 31, 23, 59));
+    final range = parseDeadline('20.04.2027 to 23-09-2027');
+    expect(range.date, DateTime(2027, 9, 23, 23, 59));
+    expect(range.note, 'Opens 20.04.2027');
+    for (final s in ['Throughout the year', 'Open / Rolling', 'Always Open', 'open', 'Open for throughout the year']) {
+      final p = parseDeadline(s);
+      expect(p.date, isNull, reason: s);
+      expect(p.unreadable, isFalse, reason: s);
+      expect(p.note, '', reason: s);
+    }
+    expect(parseDeadline('TILL 2031').note, 'TILL 2031');
+    expect(parseDeadline('Not specified').date, isNull);
+    expect(parseDeadline('soon-ish').unreadable, isTrue);
+  });
+
+  test('CSV import finds headings and builds calls', () {
+    const csv = 'List of calls\n'
+        'SI. No,Funding Agency,Scheme,Deadline,Reference Link\n'
+        '1,DST,"CSRI-Post Doctoral Fellowship, 2026",31 December 2026,https://www.dst.gov.in/x\n'
+        '2,BIRAC,Extramural Research Grant,Throughout the year,https://birac.nic.in/cfp.php\n'
+        '3,ICMR,,20.01.2027,\n';
+    final t = parseFundingTable(readCsvTable(Uint8List.fromList(utf8.encode(csv))));
+    expect(t.error, isNull);
+    expect(t.rows.length, 3);
+    expect(t.rows[0].call!.agency, 'DST');
+    expect(t.rows[0].call!.title, 'CSRI-Post Doctoral Fellowship, 2026');
+    expect(t.rows[0].call!.deadline, DateTime(2026, 12, 31, 23, 59));
+    expect(t.rows[0].call!.link, 'https://www.dst.gov.in/x');
+    expect(t.rows[1].call!.alwaysOpen, isTrue);
+    expect(t.rows[2].call, isNull); // no scheme name
+  });
+
+  test('departments list is sorted and distinct', () {
+    final list = [
+      const Faculty(code: 'A', name: 'a', department: 'ECE'),
+      const Faculty(code: 'B', name: 'b', department: 'CSE'),
+      const Faculty(code: 'C', name: 'c', department: 'ECE'),
+      const Faculty(code: 'D', name: 'd'),
+    ];
+    expect(departmentsOf(list), ['CSE', 'ECE']);
+  });
+
+  test('faculty search matches code, name or department', () {
+    const f = Faculty(code: 'FAC1', name: 'Dr. Anita Rao', department: 'CSE');
+    expect(f.matches('anita'), isTrue);
+    expect(f.matches('cse'), isTrue);
+    expect(f.matches('ece'), isFalse);
   });
 
   test('CSV import skips header and handles quotes/tabs', () {
