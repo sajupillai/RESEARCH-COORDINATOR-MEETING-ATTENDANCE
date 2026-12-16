@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../session.dart';
+import 'account_screen.dart';
 
 /// Email + password login, with "Create account" and "Forgot password".
 class LoginScreen extends StatefulWidget {
@@ -144,6 +145,11 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (!_signUp)
                     TextButton(onPressed: _busy ? null : _forgot, child: const Text('Forgot password?')),
                   const SizedBox(height: 8),
+                  TextButton.icon(
+                    onPressed: shareThisApp,
+                    icon: const Icon(Icons.share, size: 18),
+                    label: const Text('Share this app'),
+                  ),
                   TextButton(
                     onPressed: _busy
                         ? null

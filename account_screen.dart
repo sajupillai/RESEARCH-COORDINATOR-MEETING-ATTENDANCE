@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../session.dart';
 import 'history_screen.dart';
@@ -44,6 +45,8 @@ class AccountButton extends StatelessWidget {
             Session.instance.setReminders(!(u?.reminders ?? true));
           case 'users':
             Navigator.push(context, MaterialPageRoute(builder: (_) => const UsersScreen()));
+          case 'share':
+            shareThisApp();
           case 'logout':
             _logout(context);
         }
@@ -76,6 +79,8 @@ class AccountButton extends StatelessWidget {
         if (u?.isCoordinator ?? false)
           const PopupMenuItem(
               value: 'users', child: ListTile(leading: Icon(Icons.manage_accounts), title: Text('App users'))),
+        const PopupMenuItem(
+            value: 'share', child: ListTile(leading: Icon(Icons.share), title: Text('Share this app'))),
         const PopupMenuItem(
             value: 'logout', child: ListTile(leading: Icon(Icons.logout), title: Text('Log out'))),
       ],
@@ -164,3 +169,15 @@ class UsersScreen extends StatelessWidget {
     );
   }
 }
+
+const kApkLink = 'https://github.com/sajupillai/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/releases/latest/download/KIT-SM-RC.apk';
+const kWebLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/';
+
+/// Sends the install links through WhatsApp, email, SMS...
+Future<void> shareThisApp() => SharePlus.instance.share(ShareParams(
+      subject: 'KIT SM RC app',
+      text: '📲 KIT SM RC – meeting attendance app\n\n'
+          'Android phone (install):\n$kApkLink\n\n'
+          'Open the link → tap the downloaded file → Install (allow "Install unknown apps" if asked) → Create an account.\n\n'
+          'iPhone / laptop (no install):\n$kWebLink',
+    ));
