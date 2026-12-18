@@ -54,6 +54,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         NoticeKind.upcoming => (Icons.event, Colors.blue),
         NoticeKind.newMeeting => (Icons.event_available, Colors.indigo),
         NoticeKind.minutes => (Icons.description, Colors.teal),
+        NoticeKind.action => (Icons.assignment_ind, Colors.brown),
         NoticeKind.absent => (Icons.cancel, Colors.red),
         NoticeKind.lowAttendance => (Icons.warning_amber, Colors.orange),
         NoticeKind.fundingNew => (Icons.campaign, Colors.purple),

@@ -10,6 +10,7 @@ import 'dept_filter.dart';
 import 'faculty_tab.dart';
 import 'geo_photo.dart';
 import 'meetings_tab.dart';
+import 'minutes_screen.dart';
 import 'photo_widgets.dart';
 import 'scan_screen.dart';
 
@@ -448,15 +449,32 @@ class _AgendaCard extends StatelessWidget {
               ),
             ]),
           ],
-          if (canEdit)
-            Align(
-              alignment: Alignment.centerRight,
-              child: OutlinedButton.icon(
-                onPressed: () => _edit(context),
-                icon: const Icon(Icons.edit),
-                label: Text(empty ? 'Add agenda / minutes' : 'Edit'),
-              ),
-            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.end, children: [
+              if (m.minutesDoc != null && !canEdit)
+                OutlinedButton.icon(
+                  onPressed: () async {
+                    final a = await MinutesAttendance.load(m.id!);
+                    await shareMinutesPdf(m, m.minutesDoc!, a);
+                  },
+                  icon: const Icon(Icons.picture_as_pdf),
+                  label: const Text('Minutes PDF'),
+                ),
+              if (canEdit)
+                FilledButton.icon(
+                  onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => MinutesScreen(meeting: m))),
+                  icon: const Icon(Icons.auto_awesome),
+                  label: Text(m.minutesDoc == null ? 'Prepare minutes' : 'Edit minutes'),
+                ),
+              if (canEdit)
+                OutlinedButton.icon(
+                  onPressed: () => _edit(context),
+                  icon: const Icon(Icons.edit),
+                  label: Text(empty ? 'Add agenda' : 'Edit agenda'),
+                ),
+            ]),
+          ),
         ],
       ),
     );

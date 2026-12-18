@@ -71,6 +71,7 @@ class Meeting {
   final String link; // optional link to a PDF / Drive file (agenda or minutes)
   final int createdMs;
   final int updatedMs;
+  final MeetingMinutes? minutesDoc; // structured minutes (Prepare minutes)
 
   const Meeting({
     this.id,
@@ -84,6 +85,7 @@ class Meeting {
     this.link = '',
     this.createdMs = 0,
     this.updatedMs = 0,
+    this.minutesDoc,
   });
 
   Meeting copyWith({String? agenda, String? minutes, String? link}) => Meeting(
@@ -98,6 +100,7 @@ class Meeting {
         link: link ?? this.link,
         createdMs: createdMs,
         updatedMs: updatedMs,
+        minutesDoc: minutesDoc,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -126,6 +129,7 @@ class Meeting {
       link: (m['link'] as String?) ?? '',
       createdMs: (m['createdMs'] as num?)?.toInt() ?? 0,
       updatedMs: (m['updatedMs'] as num?)?.toInt() ?? 0,
+      minutesDoc: m['minutesDoc'] is Map ? MeetingMinutes.fromMap(Map<String, dynamic>.from(m['minutesDoc'] as Map)) : null,
     );
   }
 }
@@ -300,6 +304,14 @@ class AppDb {
     await _commit(_meetings.doc(m.id).update({...m.toMap(), 'updatedMs': DateTime.now().millisecondsSinceEpoch}));
     return m.id!;
   }
+
+  /// Saves the structured minutes, and the same as plain text in `minutes`
+  /// (so it shows on the meeting screen and in the bell).
+  Future<void> saveMinutes(String meetingId, MeetingMinutes mm, String plainText) => _commit(_meetings.doc(meetingId).update({
+        'minutesDoc': mm.toMap(),
+        'minutes': plainText,
+        'updatedMs': DateTime.now().millisecondsSinceEpoch,
+      }));
 
   Future<void> deleteMeeting(String id) async {
     final rows = await _attendance.where('meetingId', isEqualTo: id).get();
@@ -705,3 +717,89 @@ const kFundingAgencies = [
   'International',
   'Other',
 ];
+
+/// One agenda item in the minutes.
+class MinutesItem {
+  final String title;
+  final String discussion;
+  final String decision;
+  final String actionCode; // faculty responsible (optional)
+  final String actionName;
+  final DateTime? due;
+
+  const MinutesItem({
+    required this.title,
+    this.discussion = '',
+    this.decision = '',
+    this.actionCode = '',
+    this.actionName = '',
+    this.due,
+  });
+
+  bool get hasAction => actionName.isNotEmpty;
+
+  MinutesItem copyWith({String? title, String? discussion, String? decision, String? actionCode, String? actionName, DateTime? due, bool clearDue = false}) =>
+      MinutesItem(
+        title: title ?? this.title,
+        discussion: discussion ?? this.discussion,
+        decision: decision ?? this.decision,
+        actionCode: actionCode ?? this.actionCode,
+        actionName: actionName ?? this.actionName,
+        due: clearDue ? null : (due ?? this.due),
+      );
+
+  Map<String, Object?> toMap() => {
+        'title': title,
+        'discussion': discussion,
+        'decision': decision,
+        'actionCode': actionCode,
+        'actionName': actionName,
+        'dueMs': due?.millisecondsSinceEpoch,
+      };
+
+  factory MinutesItem.fromMap(Map<String, dynamic> m) => MinutesItem(
+        title: (m['title'] as String?) ?? '',
+        discussion: (m['discussion'] as String?) ?? '',
+        decision: (m['decision'] as String?) ?? '',
+        actionCode: (m['actionCode'] as String?) ?? '',
+        actionName: (m['actionName'] as String?) ?? '',
+        due: m['dueMs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['dueMs'] as num).toInt()),
+      );
+}
+
+/// Minutes of one meeting, organised by agenda item.
+class MeetingMinutes {
+  final String chair;
+  final List<MinutesItem> items;
+  final String otherMatters;
+  final String preparedBy;
+  final DateTime? preparedAt;
+
+  const MeetingMinutes({this.chair = '', this.items = const [], this.otherMatters = '', this.preparedBy = '', this.preparedAt});
+
+  Map<String, Object?> toMap() => {
+        'chair': chair,
+        'items': [for (final i in items) i.toMap()],
+        'otherMatters': otherMatters,
+        'preparedBy': preparedBy,
+        'preparedMs': preparedAt?.millisecondsSinceEpoch,
+      };
+
+  factory MeetingMinutes.fromMap(Map<String, dynamic> m) => MeetingMinutes(
+        chair: (m['chair'] as String?) ?? '',
+        items: [for (final i in (m['items'] as List? ?? const [])) MinutesItem.fromMap(Map<String, dynamic>.from(i as Map))],
+        otherMatters: (m['otherMatters'] as String?) ?? '',
+        preparedBy: (m['preparedBy'] as String?) ?? '',
+        preparedAt: m['preparedMs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['preparedMs'] as num).toInt()),
+      );
+}
+
+/// Splits an agenda into items: one per line, numbering and bullets removed.
+List<String> agendaItems(String agenda) {
+  final out = <String>[];
+  for (var line in agenda.split(RegExp(r'\r?\n'))) {
+    line = line.trim().replaceFirst(RegExp(r'^(\(?\d{1,2}[.):]|\(?[a-zA-Z][.)]|[-•*–])\s*'), '').trim();
+    if (line.isNotEmpty) out.add(line);
+  }
+  return out;
+}

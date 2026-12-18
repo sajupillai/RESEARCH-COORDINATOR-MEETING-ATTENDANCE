@@ -24,6 +24,7 @@ dependencies:
   archive: ^4.0.9            # Read .xlsx files (they are zip files)
   xml: ^7.0.1                # Read the sheets inside .xlsx files
   path_provider: ^2.1.5
+  pdf: ^3.13.1
   share_plus: ^13.3.1        # Share exported CSV via WhatsApp / Gmail / Drive
   intl: ^0.20.2              # Date formatting
 

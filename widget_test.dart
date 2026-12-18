@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:faculty_attendance/csv_utils.dart';
 import 'package:faculty_attendance/db.dart';
 import 'package:faculty_attendance/screens/funding_import.dart';
+import 'package:faculty_attendance/screens/minutes_screen.dart';
 import 'package:faculty_attendance/qr_parser.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -126,5 +127,29 @@ void main() {
     expect(l.length, 2);
     expect(l[0].name, 'Rao, Anita');
     expect(l[1].department, 'ECE');
+  });
+
+  test('agenda is split into minutes items', () {
+    expect(agendaItems('1. Welcome\n2) Funding calls\n\n- Patents\n• AOB\na. Review'),
+        ['Welcome', 'Funding calls', 'Patents', 'AOB', 'Review']);
+    expect(agendaItems('   '), isEmpty);
+  });
+
+  test('minutes text and PDF are generated', () async {
+    final m = Meeting(id: 'm1', title: 'RC Meeting', venue: 'Board room', start: DateTime(2026, 12, 18, 10), agenda: '1. Welcome\n2. Funding');
+    final d = draftMinutes(m);
+    expect(d.items.map((e) => e.title), ['Welcome', 'Funding']);
+    final mm = MeetingMinutes(chair: 'Principal', items: [
+      d.items[0].copyWith(decision: 'Noted'),
+      d.items[1].copyWith(decision: 'Apply to DST – SERB', actionCode: 'F01', actionName: 'Dr. A', due: DateTime(2026, 12, 30)),
+    ]);
+    const a = MinutesAttendance([], [], []);
+    final t = minutesText(m, mm, a);
+    expect(t, contains('2. Funding'));
+    expect(t, contains('Action: Dr. A, by 30 Dec 2026'));
+    final pdf = await minutesPdf(m, mm, a);
+    expect(String.fromCharCodes(pdf.take(4)), '%PDF');
+    final back = MeetingMinutes.fromMap(mm.toMap());
+    expect(back.items[1].actionCode, 'F01');
   });
 }

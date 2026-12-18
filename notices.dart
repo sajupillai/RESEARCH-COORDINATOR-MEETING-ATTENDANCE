@@ -5,7 +5,7 @@ import 'db.dart';
 import 'qr_parser.dart';
 import 'session.dart';
 
-enum NoticeKind { upcoming, minutes, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline }
+enum NoticeKind { upcoming, minutes, action, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline }
 
 /// One item in the 🔔 notifications list.
 class Notice {
@@ -94,6 +94,24 @@ class NoticeCenter {
         final t = m.updatedMs > 0 ? DateTime.fromMillisecondsSinceEpoch(m.updatedMs) : m.start;
         out.add(Notice(NoticeKind.minutes, 'Minutes available: ${m.title}', 'Meeting of ${day.format(m.start)}', t,
             meetingId: m.id));
+      }
+
+      // Action items from the minutes that name me (until 7 days after the due date).
+      final myCode = user?.facultyCode ?? '';
+      final mm = m.minutesDoc;
+      if (mm != null && myCode.isNotEmpty) {
+        final dd = DateFormat('d MMM');
+        for (final it in mm.items.where((i) => i.actionCode == myCode)) {
+          if (it.due != null && now.difference(it.due!).inDays > 7) continue;
+          final t = mm.preparedAt ?? (m.updatedMs > 0 ? DateTime.fromMillisecondsSinceEpoch(m.updatedMs) : m.start);
+          final overdue = it.due != null && it.due!.isBefore(now);
+          out.add(Notice(
+              NoticeKind.action,
+              overdue ? 'Action overdue: ${it.title}' : 'Action for you: ${it.title}',
+              '${it.decision.isEmpty ? m.title : it.decision}${it.due == null ? '' : '\nDue ${dd.format(it.due!)}'}',
+              t.isAfter(now) ? now : t,
+              meetingId: m.id));
+        }
       }
     }
 
