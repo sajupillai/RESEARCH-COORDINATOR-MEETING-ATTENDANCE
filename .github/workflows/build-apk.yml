@@ -135,9 +135,46 @@ jobs:
           }
           EOF
 
+      # Release signing for Google Play. Used only when the key secrets exist;
+      # otherwise the build is signed with a temporary debug key as before.
+      - name: Release signing key (if set up)
+        env:
+          KS: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KS_PASS" ]; then
+            echo "::notice::No signing key secrets: using the temporary debug key (not for Google Play)."
+            exit 0
+          fi
+          echo "$KS" | base64 -d > android/app/upload.jks
+          G=android/app/build.gradle.kts
+          python3 - "$G" <<'PY'
+          import sys
+          p = sys.argv[1]; s = open(p).read()
+          block = """    signingConfigs {
+                  create("release") {
+                      storeFile = file("upload.jks")
+                      storePassword = System.getenv("KS_PASS")
+                      keyAlias = "upload"
+                      keyPassword = System.getenv("KS_PASS")
+                  }
+              }
+
+              buildTypes {"""
+          if 'create("release")' not in s:
+              s = s.replace("    buildTypes {", block, 1)
+          s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+          open(p, "w").write(s)
+          PY
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          echo "SIGNED=1" >> "$GITHUB_ENV"
+          echo "Release signing key installed."
+
       - run: flutter pub get
       - run: flutter test
       - run: flutter build apk --release --build-number=${{ github.run_number }}
+      # App bundle for Google Play upload.
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }}
 
       - name: Check the Firebase file is inside the APK
         run: |
@@ -163,7 +200,9 @@ jobs:
           N=${{ github.run_number }}
           cp build/app/outputs/flutter-apk/app-release.apk KIT-SM-RC.apk
           cp build/app/outputs/flutter-apk/app-release.apk RC-Attendance.apk
-          gh release create "build-$N" KIT-SM-RC.apk RC-Attendance.apk \
+          if [ "$SIGNED" = "1" ]; then AAB=KIT-SM-RC.aab; else AAB=KIT-SM-RC-unsigned-test.aab; fi
+          cp build/app/outputs/bundle/release/app-release.aab "$AAB"
+          gh release create "build-$N" KIT-SM-RC.apk RC-Attendance.apk "$AAB" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "KIT SM RC build $N" \
@@ -172,7 +211,10 @@ jobs:
 
       # Web version for laptops: https://<owner>.github.io/<repo>/
       - name: Build web app
-        run: flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+        run: |
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+          # Privacy policy for the Play Store listing: https://<owner>.github.io/<repo>/privacy.html
+          cp privacy.html build/web/privacy.html
 
       - name: Publish web app (gh-pages branch)
         uses: peaceiris/actions-gh-pages@v4
