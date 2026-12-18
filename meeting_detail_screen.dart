@@ -36,7 +36,44 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
   String _dept = 'All';
   List<String> _departments = [];
 
-  bool get _canEdit => Session.instance.current?.isCoordinator ?? false;
+  /// Only the host can scan, edit, write minutes and delete.
+  bool get _canEdit {
+    final me = Session.instance.current;
+    final m = _meeting;
+    if (me == null || m == null) return false;
+    return m.hostUid.isNotEmpty ? m.hostUid == me.uid : me.isAdmin;
+  }
+
+  bool get _invitedMe {
+    final me = Session.instance.current;
+    return me != null && me.facultyCode.isNotEmpty && (_meeting?.invitees.contains(me.facultyCode) ?? false);
+  }
+
+  /// Opens the online meeting link; invited people are marked present/late.
+  Future<void> _join() async {
+    final m = _meeting!;
+    final me = Session.instance.current!;
+    final now = DateTime.now();
+    final window = now.isAfter(m.start.subtract(const Duration(minutes: 15))) && now.isBefore(m.end);
+    String? msg;
+    if (_invitedMe && window) {
+      try {
+        final r = await AppDb.instance.joinOnline(m, code: me.facultyCode, name: me.name);
+        msg = r == null ? null : 'You are marked ${r == MarkOutcome.late ? 'Late' : 'Present'}';
+      } catch (e) {
+        msg = 'Could not mark attendance: $e';
+      }
+    } else if (_invitedMe && now.isBefore(m.start)) {
+      msg = 'Attendance is marked when you join from 15 minutes before the start.';
+    }
+    final link = m.onlineLink.trim();
+    final uri = Uri.tryParse(link.startsWith('http') ? link : 'https://$link');
+    final ok = uri != null && await launchUrl(uri, mode: LaunchMode.externalApplication).catchError((Object _) => false);
+    if (!mounted) return;
+    if (!ok) msg = '${msg == null ? '' : '$msg. '}Could not open the link. It is copied — paste it in your browser.';
+    if (!ok) await Clipboard.setData(ClipboardData(text: link));
+    if (msg != null && mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
+  }
 
   Future<void> _scan() async {
     await Navigator.push(
@@ -64,7 +101,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     );
     if (code == null || code.trim().isEmpty || !mounted) return;
     var r = await AppDb.instance.markAttendance(_meeting!, code, method: 'Manual');
-    if (r.outcome == MarkOutcome.unknown && mounted) {
+    if (r.outcome == MarkOutcome.unknown && mounted && (Session.instance.current?.isAdmin ?? false)) {
       final f = await showFacultyForm(context, presetCode: r.code);
       if (f == null) return;
       await AppDb.instance.saveFaculty(f);
@@ -166,7 +203,17 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
           builder: (context, fs) {
             final err = ms.error ?? as.error ?? fs.error;
             if (err != null) {
-              return Scaffold(appBar: AppBar(), body: Center(child: Text('Could not load: $err')));
+              final denied = err.toString().contains('permission-denied');
+              return Scaffold(
+                appBar: AppBar(),
+                body: Center(
+                  child: Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Text(denied ? 'This meeting was deleted, or you are not invited to it.' : 'Could not load: $err',
+                        textAlign: TextAlign.center),
+                  ),
+                ),
+              );
             }
             if (ms.connectionState == ConnectionState.active && ms.data == null) {
               return Scaffold(appBar: AppBar(), body: const Center(child: Text('This meeting was deleted.')));
@@ -181,10 +228,13 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             final allPresent = [for (final e in as.data!) e.withFaculty(faculty[e.code])];
             final marked = {for (final e in allPresent) e.code};
             _present = [for (final e in allPresent) if (inDept(e.department, _dept)) e];
+            final expected = _meeting!.invitees.isEmpty
+                ? fs.data!
+                : [for (final c in _meeting!.invitees) faculty[c] ?? Faculty(code: c, name: c)];
             _absent = [
-              for (final f in fs.data!)
+              for (final f in expected)
                 if (!marked.contains(f.code) && inDept(f.department, _dept)) f
-            ];
+            ]..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase()));
             return _buildScreen(context, _meeting!);
           },
         ),
@@ -212,7 +262,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             ),
         ],
       ),
-      floatingActionButton: _canEdit
+      floatingActionButton: _canEdit && m.isInPerson
           ? FloatingActionButton.extended(
               onPressed: _scan,
               icon: const Icon(Icons.qr_code_scanner),
@@ -227,10 +277,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               child: Text(
                 '${DateFormat('EEE, d MMM yyyy • h:mm a').format(m.start)}'
                 '${m.venue.isNotEmpty ? '  •  ${m.venue}' : ''}\n'
-                'Late after ${timeFmt.format(m.lateCutoff)}',
+                'Ends ${timeFmt.format(m.end)}  •  Late after ${timeFmt.format(m.lateCutoff)}\n'
+                '${m.hostUid == Session.instance.current?.uid ? 'You host' : 'Host: ${m.hostName.isEmpty ? '—' : m.hostName}'}'
+                '  •  ${m.invitees.isEmpty ? 'Everyone' : '${m.invitees.length} invited'}'
+                '  •  ${meetingType(m.type).label}',
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
+            if (m.isOnline) _OnlineCard(meeting: m, onJoin: _join, invited: _invitedMe),
             _AgendaCard(meeting: m, canEdit: _canEdit),
             MeetingPhotosCard(meeting: m, canEdit: _canEdit),
             DeptFilter(
@@ -306,6 +360,53 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ),
           ],
         ),
+    );
+  }
+}
+
+class _OnlineCard extends StatelessWidget {
+  final Meeting meeting;
+  final VoidCallback onJoin;
+  final bool invited;
+  const _OnlineCard({required this.meeting, required this.onJoin, required this.invited});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = meeting;
+    final now = DateTime.now();
+    final live = now.isAfter(m.start.subtract(const Duration(minutes: 15))) && now.isBefore(m.end);
+    return Card(
+      margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      color: live ? Colors.green.withValues(alpha: 0.10) : null,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(children: [
+          Icon(Icons.videocam, color: live ? Colors.green.shade700 : null),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(m.mode == 'hybrid' ? 'In person and online' : 'Online meeting',
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              Text(
+                m.hasEnded
+                    ? 'This meeting has ended.'
+                    : live
+                        ? (invited ? 'Live now. Tap Join: you are marked present automatically.' : 'Live now.')
+                        : 'Join opens 15 minutes before the start.',
+                style: const TextStyle(fontSize: 13),
+              ),
+            ]),
+          ),
+          const SizedBox(width: 8),
+          if (m.onlineLink.isNotEmpty)
+            FilledButton.icon(
+              onPressed: onJoin,
+              style: live ? FilledButton.styleFrom(backgroundColor: Colors.green.shade700) : null,
+              icon: const Icon(Icons.login),
+              label: const Text('Join'),
+            ),
+        ]),
+      ),
     );
   }
 }
@@ -455,7 +556,7 @@ class _AgendaCard extends StatelessWidget {
               if (m.minutesDoc != null && !canEdit)
                 OutlinedButton.icon(
                   onPressed: () async {
-                    final a = await MinutesAttendance.load(m.id!);
+                    final a = await MinutesAttendance.load(m);
                     await shareMinutesPdf(m, m.minutesDoc!, a);
                   },
                   icon: const Icon(Icons.picture_as_pdf),

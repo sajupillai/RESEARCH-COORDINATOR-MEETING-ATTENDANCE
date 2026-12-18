@@ -6,6 +6,7 @@ import 'package:faculty_attendance/db.dart';
 import 'package:faculty_attendance/screens/funding_import.dart';
 import 'package:faculty_attendance/screens/minutes_screen.dart';
 import 'package:faculty_attendance/qr_parser.dart';
+import 'package:faculty_attendance/session.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -33,7 +34,6 @@ void main() {
 
   test('faculty codes with "/" make valid Firestore document ids', () {
     expect(docIdForCode('kce/123'), 'KCE%2F123');
-    expect(attendanceId('m1', 'KCE/123'), 'm1_KCE%2F123');
     expect(docIdForCode(' fac1 '), 'FAC1');
   });
 
@@ -151,5 +151,25 @@ void main() {
     expect(String.fromCharCodes(pdf.take(4)), '%PDF');
     final back = MeetingMinutes.fromMap(mm.toMap());
     expect(back.items[1].actionCode, 'F01');
+  });
+
+  test('meeting types follow the role', () {
+    expect(typesFor('hod').map((t) => t.id), ['hod_faculty', 'custom']);
+    expect(typesFor('principal').map((t) => t.id), ['principal_hod', 'custom']);
+    expect(typesFor('management').map((t) => t.id), ['mgmt_all', 'mgmt_hod', 'custom']);
+    expect(typesFor('faculty'), isEmpty);
+    expect(typesFor('coordinator').length, kMeetingTypes.length);
+    expect(roleName('coordinator'), 'Admin');
+    expect(roleName('hod'), 'HOD');
+  });
+
+  test('only invited people are expected at a meeting', () {
+    final m = Meeting(title: 'x', start: DateTime(2026, 12, 18, 10), invitees: const ['F1', 'F2'], durationMin: 90, mode: 'online');
+    expect(m.invites('F1'), isTrue);
+    expect(m.invites('F3'), isFalse);
+    expect(Meeting(title: 'old', start: DateTime(2026)).invites('F3'), isTrue);
+    expect(m.end, DateTime(2026, 12, 18, 11, 30));
+    expect(m.isOnline, isTrue);
+    expect(m.isInPerson, isFalse);
   });
 }

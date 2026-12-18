@@ -7,6 +7,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../db.dart';
 import '../qr_parser.dart';
+import '../session.dart';
 import 'photo_widgets.dart';
 import 'faculty_tab.dart';
 
@@ -148,7 +149,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           _result = r;
           _rawText = raw;
         });
-        final add = await _askAddUnknown(code);
+        final add = (Session.instance.current?.isAdmin ?? false) ? await _askAddUnknown(code) : false;
         if (add == true && mounted) {
           final f = await showFacultyForm(context, presetCode: code);
           if (f != null) {

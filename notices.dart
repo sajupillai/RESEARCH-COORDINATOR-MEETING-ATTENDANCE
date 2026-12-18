@@ -92,7 +92,14 @@ class NoticeCenter {
       // Minutes added in the last 30 days.
       if (m.minutes.isNotEmpty && m.start.isBefore(now) && now.difference(m.start).inDays <= 30) {
         final t = m.updatedMs > 0 ? DateTime.fromMillisecondsSinceEpoch(m.updatedMs) : m.start;
-        out.add(Notice(NoticeKind.minutes, 'Minutes available: ${m.title}', 'Meeting of ${day.format(m.start)}', t,
+        final draftForMe = m.autoMinutes &&
+            m.hostUid == user?.uid &&
+            (m.minutesDoc?.items.every((i) => i.decision.isEmpty && i.discussion.isEmpty) ?? false);
+        out.add(Notice(
+            NoticeKind.minutes,
+            draftForMe ? 'Minutes draft ready: ${m.title}' : 'Minutes available: ${m.title}',
+            draftForMe ? 'Made from the agenda and attendance. Open the meeting → Edit minutes to add decisions.' : 'Meeting of ${day.format(m.start)}',
+            t,
             meetingId: m.id));
       }
 

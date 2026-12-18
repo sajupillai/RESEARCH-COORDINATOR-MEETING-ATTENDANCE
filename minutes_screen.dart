@@ -19,16 +19,21 @@ class MinutesAttendance {
   final List<Faculty> absent;
   const MinutesAttendance(this.present, this.late, this.absent);
 
-  static Future<MinutesAttendance> load(String meetingId) async {
+  /// Present and late from the attendance; absent = invited but not marked.
+  static Future<MinutesAttendance> load(Meeting m) async {
     final faculty = await AppDb.instance.allFaculty();
     final byCode = {for (final f in faculty) f.code: f};
-    final att = [for (final e in await AppDb.instance.attendanceFor(meetingId)) e.withFaculty(byCode[e.code])];
+    final att = [for (final e in await AppDb.instance.attendanceFor(m.id!)) e.withFaculty(byCode[e.code])];
     final marked = {for (final e in att) e.code};
     int byName(AttendanceEntry a, AttendanceEntry b) => a.name.toLowerCase().compareTo(b.name.toLowerCase());
+    final expected = m.invitees.isEmpty
+        ? faculty
+        : [for (final c in m.invitees) byCode[c] ?? Faculty(code: c, name: c)];
     return MinutesAttendance(
       att.where((e) => e.status != 'Late').toList()..sort(byName),
       att.where((e) => e.status == 'Late').toList()..sort(byName),
-      faculty.where((f) => !marked.contains(f.code)).toList(),
+      expected.where((f) => !marked.contains(f.code)).toList()
+        ..sort((a, b) => a.name.toLowerCase().compareTo(b.name.toLowerCase())),
     );
   }
 }
@@ -51,7 +56,9 @@ String minutesText(Meeting m, MeetingMinutes mm, MinutesAttendance a) {
     ..writeln('MINUTES OF THE MEETING')
     ..writeln(m.title)
     ..writeln(_dt.format(m.start))
-    ..write(m.venue.isEmpty ? '' : 'Venue: ${m.venue}\n');
+    ..write(m.venue.isEmpty ? '' : 'Venue: ${m.venue}\n')
+    ..write(m.isOnline ? 'Mode: ${m.mode == 'hybrid' ? 'In person and online' : 'Online'}\n' : '')
+    ..write(m.hostName.isEmpty ? '' : 'Convened by: ${m.hostName}\n');
   if (mm.chair.isNotEmpty) b.writeln('Chairperson: ${mm.chair}');
   final total = a.present.length + a.late.length + a.absent.length;
   b
@@ -117,6 +124,8 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
           for (final r in [
             ('Date and time', _dt.format(m.start)),
             if (m.venue.isNotEmpty) ('Venue', m.venue),
+            if (m.isOnline) ('Mode', m.mode == 'hybrid' ? 'In person and online' : 'Online'),
+            if (m.hostName.isNotEmpty) ('Convened by', m.hostName),
             if (mm.chair.isNotEmpty) ('Chairperson', mm.chair),
             ('Attendance', '${a.present.length + a.late.length} of $total present (${a.late.length} late, ${a.absent.length} absent)'),
           ])
@@ -205,7 +214,7 @@ class _MinutesScreenState extends State<MinutesScreen> {
     _chair.text = _mm.chair;
     _other.text = _mm.otherMatters;
     _syncControllers();
-    MinutesAttendance.load(widget.meeting.id!).then((a) {
+    MinutesAttendance.load(widget.meeting).then((a) {
       if (mounted) setState(() => _att = a);
     });
     AppDb.instance.allFaculty().then((f) {

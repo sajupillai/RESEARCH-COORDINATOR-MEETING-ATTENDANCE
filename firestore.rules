@@ -1,11 +1,14 @@
 rules_version = '2';
 
-// Security rules for RC Meeting Attendance.
+// Security rules for CoordiNet.
 // Paste this whole file into Firebase console -> Firestore Database -> Rules -> Publish.
 //
-// - Only logged-in users can read anything.
-// - Only coordinators can add or change faculty, meetings and attendance.
-// - The very first account becomes the coordinator; everyone else starts as faculty.
+// Roles: admin, management, principal, hod, faculty ('coordinator' = old name of admin).
+// - Admin sets roles and manages the faculty list and funding calls.
+// - Meetings are private: only the host, the invited faculty, management and
+//   the admin can see a meeting. Only the host can change it.
+// - Invited faculty can mark themselves present by tapping Join (online meetings).
+// - Each faculty code belongs to one account (codes/{code}).
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -13,78 +16,169 @@ service cloud.firestore {
       return request.auth != null;
     }
 
-    function isCoordinator() {
-      return signedIn()
-        && exists(/databases/$(database)/documents/users/$(request.auth.uid))
-        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'coordinator';
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
     }
+
+    function hasProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function role() {
+      return hasProfile() ? me().role : '';
+    }
+
+    function isAdmin() {
+      return role() in ['admin', 'coordinator'];
+    }
+
+    function viewAll() {
+      return role() in ['admin', 'coordinator', 'management'];
+    }
+
+    function canHost() {
+      return role() in ['admin', 'coordinator', 'management', 'principal', 'hod'];
+    }
+
+    function myCode() {
+      return hasProfile() ? me().facultyCode : '';
+    }
+
+    function meeting(mid) {
+      return get(/databases/$(database)/documents/meetings/$(mid)).data;
+    }
+
+    function isHost(mid) {
+      return signedIn() && meeting(mid).hostUid == request.auth.uid;
+    }
+
+    function invited(mid) {
+      return myCode() != '' && myCode() in meeting(mid).invitees;
+    }
+
+    function canSee(mid) {
+      return viewAll() || isHost(mid) || invited(mid);
+    }
+
+    // ---------------- Users and codes ----------------
 
     match /users/{uid} {
       allow read: if signedIn();
-      // Create your own profile: as faculty, or as coordinator only when you are
-      // the very first account (config/app is created in the same write).
-      allow create: if signedIn() && request.auth.uid == uid && (
-        request.resource.data.role == 'faculty' ||
-        (request.resource.data.role == 'coordinator'
-          && !exists(/databases/$(database)/documents/config/app)
-          && existsAfter(/databases/$(database)/documents/config/app))
-      );
-      // Coordinators can change anyone (e.g. promote to coordinator).
-      // Everyone can edit their own name/code but not their own role.
-      allow update: if isCoordinator()
-        || (signedIn() && request.auth.uid == uid && request.resource.data.role == resource.data.role);
-      allow delete: if isCoordinator();
+      // Create your own profile: as faculty, or as admin only when you are the
+      // very first account (config/app is created in the same write). Your
+      // faculty code must be locked to you (codes/{code}) in the same write.
+      allow create: if signedIn() && request.auth.uid == uid
+        && (request.resource.data.facultyCode == ''
+            || (getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.uid == uid
+                && getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.code == request.resource.data.facultyCode))
+        && (
+          request.resource.data.role == 'faculty' ||
+          (request.resource.data.role == 'admin'
+            && !exists(/databases/$(database)/documents/config/app)
+            && existsAfter(/databases/$(database)/documents/config/app))
+        );
+      // Admin can change anyone (roles, codes). Everyone else can change their
+      // own name and settings, but not their role or faculty code.
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.facultyCode == resource.data.facultyCode);
+      allow delete: if isAdmin();
+    }
+
+    match /codes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode == request.resource.data.code;
+      allow create, update, delete: if isAdmin();
     }
 
     match /config/app {
       allow read: if signedIn();
       allow create: if signedIn()
         && request.resource.data.firstCoordinator == request.auth.uid
-        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'coordinator';
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
       allow update, delete: if false;
+    }
+
+    match /config/migration {
+      allow read: if signedIn();
+      allow write: if isAdmin();
     }
 
     match /faculty/{id} {
       allow read: if signedIn();
-      allow write: if isCoordinator();
+      allow write: if isAdmin();
     }
 
-    match /meetings/{id} {
-      allow read: if signedIn();
-      allow write: if isCoordinator();
+    // ---------------- Meetings (private) ----------------
+
+    match /meetings/{mid} {
+      allow read: if viewAll()
+        || (signedIn() && resource.data.hostUid == request.auth.uid)
+        || (myCode() != '' && myCode() in resource.data.invitees);
+      allow create: if canHost() && request.resource.data.hostUid == request.auth.uid;
+      allow update: if
+        // the host
+        (signedIn() && resource.data.hostUid == request.auth.uid
+          && request.resource.data.hostUid == request.auth.uid)
+        // an invited person tapping Join (only the count changes)
+        || (myCode() != '' && myCode() in resource.data.invitees
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presentCount']))
+        // the admin's one-time copy of old meetings (they have no host yet)
+        || (isAdmin() && !('hostUid' in resource.data));
+      allow delete: if signedIn() && resource.data.hostUid == request.auth.uid;
+
+      match /att/{code} {
+        allow read: if canSee(mid);
+        allow create, update, delete: if isHost(mid) || (isAdmin() && !('hostUid' in meeting(mid)));
+        // Join: an invited person marks only themselves, as 'Online'.
+        allow create: if invited(mid)
+          && request.resource.data.facultyCode == myCode()
+          && request.resource.data.meetingId == mid
+          && request.resource.data.method == 'Online';
+      }
+
+      match /mphotos/{pid} {
+        allow read: if canSee(mid);
+        allow create, delete: if isHost(mid) || (isAdmin() && !('hostUid' in meeting(mid)));
+        allow update: if false;
+      }
     }
 
+    // Admin and management can read all attendance at once (dashboard, reports).
+    match /{path=**}/att/{code} {
+      allow read: if viewAll();
+    }
+
+    // Old collections from before private meetings: only the admin reads them
+    // (for the one-time copy). Nothing new is written there.
     match /attendance/{id} {
-      allow read: if signedIn();
-      allow write: if isCoordinator();
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /meetingPhotos/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
     }
 
-    // Funding calls: coordinators manage them; anyone can mark only
-    // themselves as "applying".
+    // ---------------- Funding calls ----------------
+    // Admin manages them; anyone can mark only themselves as "applying".
     match /fundingCalls/{id} {
       allow read: if signedIn();
-      allow create, delete: if isCoordinator();
-      allow update: if isCoordinator() || (signedIn()
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applying'])
         && request.resource.data.applying.diff(resource.data.applying).affectedKeys().hasOnly([request.auth.uid]));
     }
 
-    // Geotagged meeting photos: everyone reads, coordinators add/remove.
-    match /meetingPhotos/{id} {
-      allow read: if signedIn();
-      allow create, delete: if isCoordinator();
-      allow update: if false;
-    }
-
-    // Faculty photos: coordinators set anyone's; faculty can set their own.
-    function myCode() {
-      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;
-    }
+    // ---------------- Faculty photos ----------------
+    // Admin sets anyone's; everyone can set their own.
     match /photos/{id} {
       allow read: if signedIn();
-      allow create, update: if isCoordinator()
+      allow create, update: if isAdmin()
         || (signedIn() && request.resource.data.code == myCode());
-      allow delete: if isCoordinator()
+      allow delete: if isAdmin()
         || (signedIn() && resource.data.code == myCode());
     }
   }

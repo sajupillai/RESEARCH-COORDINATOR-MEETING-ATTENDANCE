@@ -60,7 +60,7 @@ class ReportsTabState extends State<ReportsTab> {
 
   Future<void> _export() async {
     await shareCsv(_dept == 'All' ? 'Faculty_Attendance_Summary.csv' : 'Faculty_Attendance_$_dept.csv', [
-      ['Faculty Code', 'Name', 'Department', 'Meetings attended', 'Late', 'Total meetings', 'Attendance %'],
+      ['Faculty Code', 'Name', 'Department', 'Meetings attended', 'Late', 'Meetings invited', 'Attendance %'],
       for (final s in _shown)
         [
           s.faculty.code,
@@ -78,10 +78,9 @@ class ReportsTabState extends State<ReportsTab> {
 
   @override
   Widget build(BuildContext context) {
-    final total = _rows.isEmpty ? 0 : _rows.first.totalMeetings;
     return Scaffold(
       appBar: AppBar(
-        title: Text('Reports • $total meetings'),
+        title: Text('Reports • ${_rows.length} people'),
         actions: [
           IconButton(
             tooltip: _lowFirst ? 'Sort by name' : 'Lowest attendance first',

@@ -301,36 +301,50 @@ class _Stats {
   late final List<AttendanceEntry> att;
   final Map<String, int> _byMeeting = {};
   final Map<String, int> _byFaculty = {};
+  final Map<String, int> _expected = {}; // meeting -> invited people (in this department)
+  final Map<String, int> _invitedTo = {}; // faculty -> meetings invited to
 
   _Stats(this.data, this.dept, this.monthsBack) {
     faculty = dept == 'All' ? data.faculty : data.faculty.where((f) => f.department.trim() == dept).toList();
     final codes = {for (final f in faculty) f.code};
     final from = monthsBack == 0 ? DateTime(2000) : DateTime(now.year, now.month - monthsBack + 1);
     held = data.meetings.where((m) => !m.start.isAfter(now) && !m.start.isBefore(from)).toList();
-    final ids = {for (final m in held) m.id};
-    att = data.attendance.where((e) => codes.contains(e.code) && ids.contains(e.meetingId)).toList();
+    final byId = {for (final m in held) m.id: m};
+    att = data.attendance.where((e) => codes.contains(e.code) && (byId[e.meetingId]?.invites(e.code) ?? false)).toList();
+    for (final m in held) {
+      _expected[m.id!] = faculty.where((f) => m.invites(f.code)).length;
+    }
+    for (final f in faculty) {
+      _invitedTo[f.code] = held.where((m) => m.invites(f.code)).length;
+    }
     for (final e in att) {
       _byMeeting[e.meetingId] = (_byMeeting[e.meetingId] ?? 0) + 1;
       _byFaculty[e.code] = (_byFaculty[e.code] ?? 0) + 1;
     }
   }
 
-  double get overall => (held.isEmpty || faculty.isEmpty) ? 0 : att.length * 100 / (held.length * faculty.length);
+  int get _expectedTotal => _expected.values.fold(0, (a, b) => a + b);
+  double get overall => _expectedTotal == 0 ? 0 : att.length * 100 / _expectedTotal;
   int get lateCount => att.where((e) => e.status == 'Late').length;
 
-  double pctOf(Meeting m) => faculty.isEmpty ? 0 : (_byMeeting[m.id] ?? 0) * 100 / faculty.length;
-  double pctFor(Faculty f) => held.isEmpty ? 0 : (_byFaculty[f.code] ?? 0) * 100 / held.length;
+  double pctOf(Meeting m) => (_expected[m.id] ?? 0) == 0 ? 0 : (_byMeeting[m.id] ?? 0) * 100 / _expected[m.id]!;
+  double pctFor(Faculty f) => (_invitedTo[f.code] ?? 0) == 0 ? 0 : (_byFaculty[f.code] ?? 0) * 100 / _invitedTo[f.code]!;
 
   List<(Faculty, double)> facultyPct() => [for (final f in faculty) (f, pctFor(f))];
 
   /// Every faculty member (all departments) in this period.
   List<(Faculty, double)> facultyPctAll() {
-    final ids = {for (final m in held) m.id};
+    final byId = {for (final m in held) m.id: m};
     final n = <String, int>{};
     for (final e in data.attendance) {
-      if (ids.contains(e.meetingId)) n[e.code] = (n[e.code] ?? 0) + 1;
+      if (byId[e.meetingId]?.invites(e.code) ?? false) n[e.code] = (n[e.code] ?? 0) + 1;
     }
-    return [for (final f in data.faculty) (f, held.isEmpty ? 0.0 : (n[f.code] ?? 0) * 100 / held.length)];
+    final out = <(Faculty, double)>[];
+    for (final f in data.faculty) {
+      final inv = held.where((m) => m.invites(f.code)).length;
+      if (inv > 0) out.add((f, (n[f.code] ?? 0) * 100 / inv));
+    }
+    return out;
   }
 
   List<(Faculty, int)> lateByFaculty() {
@@ -366,7 +380,8 @@ class _Stats {
     final ms = held.where((m) => m.start.year == mo.year && m.start.month == mo.month).toList();
     final ids = {for (final m in ms) m.id};
     final n = att.where((e) => ids.contains(e.meetingId)).length;
-    final p = (ms.isEmpty || faculty.isEmpty) ? null : n * 100 / (ms.length * faculty.length);
+    final exp = ms.fold<int>(0, (a, m) => a + (_expected[m.id] ?? 0));
+    final p = exp == 0 ? null : n * 100 / exp;
     return _Bar(DateFormat(months.length > 12 ? 'MMM\nyy' : 'MMM').format(mo), p, ms.isEmpty ? '–' : '${ms.length}');
   }
 
@@ -377,8 +392,12 @@ class _Stats {
     final bars = <_Bar>[];
     for (final dep in data.departments) {
       final fs = data.faculty.where((f) => f.department.trim() == dep).map((f) => f.code).toSet();
-      final n = data.attendance.where((e) => fs.contains(e.code) && ids.contains(e.meetingId)).length;
-      final p = (held.isEmpty || fs.isEmpty) ? null : n * 100 / (held.length * fs.length);
+      final byId = {for (final m in held) m.id: m};
+      final n = data.attendance
+          .where((e) => fs.contains(e.code) && ids.contains(e.meetingId) && byId[e.meetingId]!.invites(e.code))
+          .length;
+      final exp = held.fold<int>(0, (a, m) => a + fs.where(m.invites).length);
+      final p = exp == 0 ? null : n * 100 / exp;
       bars.add(_Bar(dep, p, '${fs.length} faculty'));
     }
     bars.sort((a, b) => (b.value ?? -1).compareTo(a.value ?? -1));

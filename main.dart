@@ -79,7 +79,7 @@ class AuthGate extends StatelessWidget {
             final p = prof.data;
             if (p == null) return const ProfileSetupScreen();
             Session.instance.current = p;
-            return HomeScreen(key: ValueKey('${p.uid}-${p.role}'), user: p);
+            return HomeScreen(key: ValueKey('${p.uid}-${p.role}-${p.facultyCode}'), user: p);
           },
         );
       },
@@ -103,9 +103,22 @@ class _HomeScreenState extends State<HomeScreen> {
 
   StreamSubscription<List<FundingCall>>? _callsSub;
 
+  void _setViewer() {
+    final u = widget.user;
+    AppDb.instance.viewer = Viewer(uid: u.uid, name: u.name, code: u.facultyCode, viewAll: u.canViewAll);
+  }
+
   @override
   void initState() {
     super.initState();
+    _setViewer();
+    Session.instance.claimMyCode();
+    // Admin: copy meetings made before private meetings, once.
+    if (widget.user.isAdmin) {
+      AppDb.instance
+          .migrateOldMeetings(adminUid: widget.user.uid, adminName: widget.user.name)
+          .catchError((Object _) => 0);
+    }
     Reminders.instance.setEnabled(widget.user.reminders);
     // Funding deadlines: phone reminders and the 🔔 list.
     _callsSub = AppDb.instance.fundingCallsStream().listen((calls) {
@@ -123,6 +136,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void didUpdateWidget(HomeScreen old) {
     super.didUpdateWidget(old);
+    _setViewer();
     if (old.user.reminders != widget.user.reminders) {
       Reminders.instance.setEnabled(widget.user.reminders);
     }
@@ -134,8 +148,9 @@ class _HomeScreenState extends State<HomeScreen> {
     final u = widget.user;
     const account = [NotificationBell(), AccountButton(), SizedBox(width: 8)];
 
-    // Coordinators: Meetings, Faculty, Funding, Dashboard, Reports.
-    // Faculty: Meetings (view only), Funding, Dashboard, Reports, My attendance.
+    // Admin: Meetings, Faculty, Funding, Dashboard, Reports.
+    // Management, Principal, HOD, Faculty: Meetings, Funding, Dashboard, Reports, My attendance.
+    // (Meetings shows only what each person hosts or is invited to; management sees all.)
     final tabs = <(Widget, NavigationDestination)>[
       (
         const MeetingsTab(),
@@ -158,7 +173,7 @@ class _HomeScreenState extends State<HomeScreen> {
         ReportsTab(key: _reportsKey),
         const NavigationDestination(icon: Icon(Icons.bar_chart), label: 'Reports'),
       ),
-      if (!u.isCoordinator)
+      if (!u.isAdmin)
         (
           HistoryScreen(key: _historyKey, facultyCode: u.facultyCode, asTab: true, actions: account),
           const NavigationDestination(icon: Icon(Icons.history), label: 'My attendance'),

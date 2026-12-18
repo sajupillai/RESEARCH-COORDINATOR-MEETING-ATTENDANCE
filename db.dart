@@ -14,9 +14,13 @@ import 'qr_parser.dart';
 //
 // Collections:
 //   faculty/{id}      code, name, department, phone
-//   meetings/{id}     title, venue, startMs, lateAfterMin, presentCount, agenda, minutes, link
-//   attendance/{id}   meetingId, facultyCode, name, department, scanMs, status, method
-//   users/{uid}       email, name, facultyCode, role ('coordinator' | 'faculty'), reminders
+//   meetings/{id}     title, venue, startMs, lateAfterMin, presentCount, agenda, minutes, link,
+//                     hostUid, hostName, type, invitees [codes], mode, onlineLink, durationMin, minutesDoc
+//   meetings/{id}/att/{code}     meetingId, facultyCode, name, department, scanMs, status, method
+//   meetings/{id}/mphotos/{id}   geotagged meeting photos
+//   attendance/{id}, meetingPhotos/{id}   old (before private meetings); copied once by the admin
+//   users/{uid}       email, name, facultyCode, role (admin|management|principal|hod|faculty), reminders
+//   codes/{code}      uid  (one account per faculty code)
 //   photos/{id}       code, data (small JPEG, base64), updatedMs
 //   meetingPhotos/{id} meetingId, data (geotagged JPEG), lat, lng, accuracy, address, takenMs, byName
 //   fundingCalls/{id} agency, title, deadlineMs, link, amount, notes, applying{uid:{name,code,ms}}, createdMs, updatedMs
@@ -24,8 +28,6 @@ import 'qr_parser.dart';
 
 /// Firestore document ids cannot contain "/", but faculty codes can (e.g. KCE/123).
 String docIdForCode(String code) => Uri.encodeComponent(normalizeCode(code));
-
-String attendanceId(String meetingId, String code) => '${meetingId}_${docIdForCode(code)}';
 
 class Faculty {
   final String code;
@@ -72,6 +74,14 @@ class Meeting {
   final int createdMs;
   final int updatedMs;
   final MeetingMinutes? minutesDoc; // structured minutes (Prepare minutes)
+  final String hostUid; // only the host can edit
+  final String hostName;
+  final String type; // see kMeetingTypes
+  final List<String> invitees; // faculty codes; only they (+ host, management, admin) can see it
+  final String mode; // in_person | online | hybrid
+  final String onlineLink; // Google Meet / Zoom / Teams link
+  final int durationMin;
+  final bool autoMinutes; // minutes draft was made automatically after the meeting
 
   const Meeting({
     this.id,
@@ -86,7 +96,24 @@ class Meeting {
     this.createdMs = 0,
     this.updatedMs = 0,
     this.minutesDoc,
+    this.hostUid = '',
+    this.hostName = '',
+    this.type = 'custom',
+    this.invitees = const [],
+    this.mode = 'in_person',
+    this.onlineLink = '',
+    this.durationMin = 60,
+    this.autoMinutes = false,
   });
+
+  bool get isOnline => mode == 'online' || mode == 'hybrid';
+  bool get isInPerson => mode != 'online';
+  DateTime get end => start.add(Duration(minutes: durationMin));
+  bool get hasEnded => DateTime.now().isAfter(end);
+
+  /// Is this faculty member expected at the meeting? (Old meetings with no
+  /// invite list count everyone.)
+  bool invites(String code) => invitees.isEmpty || invitees.contains(code);
 
   Meeting copyWith({String? agenda, String? minutes, String? link}) => Meeting(
         id: id,
@@ -101,6 +128,14 @@ class Meeting {
         createdMs: createdMs,
         updatedMs: updatedMs,
         minutesDoc: minutesDoc,
+        hostUid: hostUid,
+        hostName: hostName,
+        type: type,
+        invitees: invitees,
+        mode: mode,
+        onlineLink: onlineLink,
+        durationMin: durationMin,
+        autoMinutes: autoMinutes,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -113,6 +148,13 @@ class Meeting {
         'agenda': agenda,
         'minutes': minutes,
         'link': link,
+        'hostUid': hostUid,
+        'hostName': hostName,
+        'type': type,
+        'invitees': invitees,
+        'mode': mode,
+        'onlineLink': onlineLink,
+        'durationMin': durationMin,
       };
 
   factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -130,8 +172,49 @@ class Meeting {
       createdMs: (m['createdMs'] as num?)?.toInt() ?? 0,
       updatedMs: (m['updatedMs'] as num?)?.toInt() ?? 0,
       minutesDoc: m['minutesDoc'] is Map ? MeetingMinutes.fromMap(Map<String, dynamic>.from(m['minutesDoc'] as Map)) : null,
+      hostUid: (m['hostUid'] as String?) ?? '',
+      hostName: (m['hostName'] as String?) ?? '',
+      type: (m['type'] as String?) ?? 'custom',
+      invitees: [for (final c in (m['invitees'] as List? ?? const [])) c.toString()],
+      mode: (m['mode'] as String?) ?? 'in_person',
+      onlineLink: (m['onlineLink'] as String?) ?? '',
+      durationMin: (m['durationMin'] as num?)?.toInt() ?? 60,
+      autoMinutes: m['autoMinutes'] == true,
     );
   }
+}
+
+/// Kinds of meeting, and which roles may host each.
+class MeetingType {
+  final String id;
+  final String label;
+  final List<String> hosts; // roles
+  const MeetingType(this.id, this.label, this.hosts);
+}
+
+const kMeetingTypes = [
+  MeetingType('hod_faculty', 'HOD → Faculty of the department', ['hod', 'admin']),
+  MeetingType('principal_hod', 'Principal → HODs', ['principal', 'admin']),
+  MeetingType('mgmt_all', 'Management → All faculty', ['management', 'admin']),
+  MeetingType('mgmt_hod', 'Management → HODs', ['management', 'admin']),
+  MeetingType('custom', 'Choose people', ['admin', 'management', 'principal', 'hod']),
+];
+
+MeetingType meetingType(String id) =>
+    kMeetingTypes.firstWhere((t) => t.id == id, orElse: () => kMeetingTypes.last);
+
+List<MeetingType> typesFor(String role) {
+  final r = role == 'coordinator' ? 'admin' : role;
+  return [for (final t in kMeetingTypes) if (t.hosts.contains(r)) t];
+}
+
+/// Who is looking: decides which meetings are loaded.
+class Viewer {
+  final String uid;
+  final String name;
+  final String code;
+  final bool viewAll; // admin and management see every meeting
+  const Viewer({required this.uid, required this.name, required this.code, required this.viewAll});
 }
 
 class AttendanceEntry {
@@ -278,21 +361,61 @@ class AppDb {
   }
 
   // ---------------- Meetings ----------------
+  // Meetings are private: the host and the invited faculty see them; admin and
+  // management see all. Firestore rules enforce the same.
 
-  Stream<List<Meeting>> meetingsStream() => _meetings
-      .orderBy('startMs', descending: true)
-      .snapshots()
-      .map((s) => s.docs.map(Meeting.fromDoc).toList());
+  /// Set at login (main.dart).
+  Viewer? viewer;
 
-  Future<List<Meeting>> allMeetings() async {
-    final s = await _meetings.orderBy('startMs', descending: true).get();
-    return s.docs.map(Meeting.fromDoc).toList();
+  DocumentReference<Map<String, dynamic>> _meetingRef(String id) => _meetings.doc(id);
+  CollectionReference<Map<String, dynamic>> _att(String meetingId) => _meetings.doc(meetingId).collection('att');
+
+  List<Meeting> _sorted(Iterable<Meeting> list) => list.toList()..sort((a, b) => b.start.compareTo(a.start));
+
+  /// The meetings this user may see, newest first, live.
+  Stream<List<Meeting>> meetingsStream() {
+    final v = viewer;
+    if (v == null) return Stream.value(const []);
+    if (v.viewAll) {
+      return _meetings.snapshots().map((s) => _sorted(s.docs.map(Meeting.fromDoc)));
+    }
+    final hosted = _meetings.where('hostUid', isEqualTo: v.uid).snapshots();
+    if (v.code.isEmpty) return hosted.map((s) => _sorted(s.docs.map(Meeting.fromDoc)));
+    final invited = _meetings.where('invitees', arrayContains: v.code).snapshots();
+    // Merge the two live queries.
+    late StreamController<List<Meeting>> ctl;
+    Map<String, Meeting>? a, b;
+    final subs = <StreamSubscription>[];
+    // Wait until both lists have arrived, so nothing is missing.
+    void emit() {
+      if (a != null && b != null) ctl.add(_sorted({...a!, ...b!}.values));
+    }
+    ctl = StreamController<List<Meeting>>(
+      onListen: () {
+        subs.add(hosted.listen((s) {
+          a = {for (final d in s.docs) d.id: Meeting.fromDoc(d)};
+          emit();
+        }, onError: ctl.addError));
+        subs.add(invited.listen((s) {
+          b = {for (final d in s.docs) d.id: Meeting.fromDoc(d)};
+          emit();
+        }, onError: ctl.addError));
+      },
+      onCancel: () async {
+        for (final x in subs) {
+          await x.cancel();
+        }
+      },
+    );
+    return ctl.stream;
   }
 
-  Stream<Meeting?> meetingStream(String id) =>
-      _meetings.doc(id).snapshots().map((d) => d.exists ? Meeting.fromDoc(d) : null);
+  Future<List<Meeting>> allMeetings() => meetingsStream().first;
 
-  Future<Meeting> getMeeting(String id) async => Meeting.fromDoc(await _meetings.doc(id).get());
+  Stream<Meeting?> meetingStream(String id) =>
+      _meetingRef(id).snapshots().map((d) => d.exists ? Meeting.fromDoc(d) : null);
+
+  Future<Meeting> getMeeting(String id) async => Meeting.fromDoc(await _meetingRef(id).get());
 
   Future<String> saveMeeting(Meeting m) async {
     if (m.id == null) {
@@ -301,25 +424,27 @@ class AppDb {
       await _commit(ref.set({...m.toMap(), 'presentCount': 0, 'createdMs': now, 'updatedMs': now}));
       return ref.id;
     }
-    await _commit(_meetings.doc(m.id).update({...m.toMap(), 'updatedMs': DateTime.now().millisecondsSinceEpoch}));
+    await _commit(_meetingRef(m.id!).update({...m.toMap(), 'updatedMs': DateTime.now().millisecondsSinceEpoch}));
     return m.id!;
   }
 
   /// Saves the structured minutes, and the same as plain text in `minutes`
   /// (so it shows on the meeting screen and in the bell).
-  Future<void> saveMinutes(String meetingId, MeetingMinutes mm, String plainText) => _commit(_meetings.doc(meetingId).update({
+  Future<void> saveMinutes(String meetingId, MeetingMinutes mm, String plainText, {bool auto = false}) =>
+      _commit(_meetingRef(meetingId).update({
         'minutesDoc': mm.toMap(),
         'minutes': plainText,
+        if (auto) 'autoMinutes': true,
         'updatedMs': DateTime.now().millisecondsSinceEpoch,
       }));
 
   Future<void> deleteMeeting(String id) async {
-    final rows = await _attendance.where('meetingId', isEqualTo: id).get();
-    final photos = await _meetingPhotos.where('meetingId', isEqualTo: id).get();
+    final rows = await _att(id).get();
+    final photos = await _meetingRef(id).collection('mphotos').get();
     final refs = [
       for (final d in rows.docs) d.reference,
       for (final d in photos.docs) d.reference,
-      _meetings.doc(id),
+      _meetingRef(id),
     ];
     for (var i = 0; i < refs.length; i += 400) {
       final batch = _fs.batch();
@@ -337,7 +462,7 @@ class AppDb {
     final f = await getFaculty(code);
     if (f == null) return MarkResult(MarkOutcome.unknown, code);
 
-    final ref = _attendance.doc(attendanceId(m.id!, code));
+    final ref = _att(m.id!).doc(docIdForCode(code));
     final existing = await ref.get();
     if (existing.exists) {
       return MarkResult(MarkOutcome.duplicate, code,
@@ -347,26 +472,46 @@ class AppDb {
     final now = DateTime.now();
     final late = now.isAfter(m.lateCutoff);
     final batch = _fs.batch()
-      ..set(ref, {
-        'meetingId': m.id,
-        'facultyCode': code,
-        'name': f.name,
-        'department': f.department,
-        'scanMs': now.millisecondsSinceEpoch,
-        'status': late ? 'Late' : 'Present',
-        'method': method,
-      })
-      ..update(_meetings.doc(m.id), {'presentCount': FieldValue.increment(1)});
+      ..set(ref, _attRow(m.id!, code, f.name, f.department, now, late, method))
+      ..update(_meetingRef(m.id!), {'presentCount': FieldValue.increment(1)});
     await _commit(batch.commit());
     return MarkResult(late ? MarkOutcome.late : MarkOutcome.present, code, faculty: f, time: now);
   }
 
+  Map<String, Object?> _attRow(String meetingId, String code, String name, String dept, DateTime t, bool late, String method) => {
+        'meetingId': meetingId,
+        'facultyCode': code,
+        'name': name,
+        'department': dept,
+        'scanMs': t.millisecondsSinceEpoch,
+        'status': late ? 'Late' : 'Present',
+        'method': method,
+      };
+
+  /// Online meetings: an invited person taps Join and marks themselves.
+  /// Returns null if they were already marked.
+  Future<MarkOutcome?> joinOnline(Meeting m, {required String code, required String name}) async {
+    final c = normalizeCode(code);
+    final ref = _att(m.id!).doc(docIdForCode(c));
+    try {
+      if ((await ref.get()).exists) return null;
+    } catch (_) {}
+    final f = await getFaculty(c).catchError((Object _) => null);
+    final now = DateTime.now();
+    final late = now.isAfter(m.lateCutoff);
+    final batch = _fs.batch()
+      ..set(ref, _attRow(m.id!, c, f?.name ?? name, f?.department ?? '', now, late, 'Online'))
+      ..update(_meetingRef(m.id!), {'presentCount': FieldValue.increment(1)});
+    await _commit(batch.commit());
+    return late ? MarkOutcome.late : MarkOutcome.present;
+  }
+
   Future<void> removeAttendance(String meetingId, String code) async {
-    final ref = _attendance.doc(attendanceId(meetingId, code));
+    final ref = _att(meetingId).doc(docIdForCode(code));
     if (!(await ref.get()).exists) return;
     final batch = _fs.batch()
       ..delete(ref)
-      ..update(_meetings.doc(meetingId), {'presentCount': FieldValue.increment(-1)});
+      ..update(_meetingRef(meetingId), {'presentCount': FieldValue.increment(-1)});
     await _commit(batch.commit());
   }
 
@@ -376,34 +521,92 @@ class AppDb {
 
   /// Live list of everyone marked for one meeting (updates as others scan).
   Stream<List<AttendanceEntry>> attendanceStream(String meetingId) =>
-      _attendance.where('meetingId', isEqualTo: meetingId).snapshots().map(_entriesFrom);
+      _att(meetingId).snapshots().map(_entriesFrom);
 
-  Future<List<AttendanceEntry>> attendanceFor(String meetingId) async =>
-      _entriesFrom(await _attendance.where('meetingId', isEqualTo: meetingId).get());
+  Future<List<AttendanceEntry>> attendanceFor(String meetingId) async => _entriesFrom(await _att(meetingId).get());
 
+  /// Attendance of all these meetings (admin/management read it in one go).
+  Future<List<AttendanceEntry>> _attendanceOf(List<Meeting> meetings) async {
+    if (viewer?.viewAll ?? false) {
+      final ids = {for (final m in meetings) m.id};
+      final all = _entriesFrom(await _fs.collectionGroup('att').get());
+      return [for (final e in all) if (ids.contains(e.meetingId)) e];
+    }
+    final parts = await Future.wait([for (final m in meetings) attendanceFor(m.id!)]);
+    return [for (final p in parts) ...p];
+  }
+
+  /// Attendance % per faculty member, counting only meetings they were invited to.
   Future<List<FacultySummary>> facultySummary() async {
     final faculty = await allFaculty();
-    final meetings = (await _meetings.get()).docs.length;
-    final all = _entriesFrom(await _attendance.get());
+    final now = DateTime.now();
+    final meetings = [for (final m in await allMeetings()) if (!m.start.isAfter(now)) m];
+    final all = await _attendanceOf(meetings);
     final attended = <String, int>{};
     final late = <String, int>{};
     for (final e in all) {
       attended[e.code] = (attended[e.code] ?? 0) + 1;
       if (e.status == 'Late') late[e.code] = (late[e.code] ?? 0) + 1;
     }
-    return [
-      for (final f in faculty) FacultySummary(f, attended[f.code] ?? 0, late[f.code] ?? 0, meetings),
-    ];
+    final out = <FacultySummary>[];
+    for (final f in faculty) {
+      final total = meetings.where((m) => m.invites(f.code)).length;
+      if (total == 0 && !(viewer?.viewAll ?? false)) continue; // not in any meeting this user can see
+      out.add(FacultySummary(f, attended[f.code] ?? 0, late[f.code] ?? 0, total));
+    }
+    return out;
   }
 
   /// Everything the Dashboard needs, in one go.
   Future<DashboardData> dashboard() async {
-    final results = await Future.wait([allMeetings(), allFaculty(), _attendance.get()]);
-    return DashboardData(
-      results[0] as List<Meeting>,
-      results[1] as List<Faculty>,
-      _entriesFrom(results[2] as QuerySnapshot<Map<String, dynamic>>),
-    );
+    final results = await Future.wait([allMeetings(), allFaculty()]);
+    final meetings = results[0] as List<Meeting>;
+    var faculty = results[1] as List<Faculty>;
+    if (!(viewer?.viewAll ?? false)) {
+      faculty = [for (final f in faculty) if (meetings.any((m) => m.invites(f.code) && m.invitees.isNotEmpty)) f];
+    }
+    return DashboardData(meetings, faculty, await _attendanceOf(meetings));
+  }
+
+  // ---------------- One-time copy to private meetings ----------------
+
+  /// Old meetings (before private meetings) have no host or invite list.
+  /// The admin's app copies them once: host = admin, invited = every faculty
+  /// member, and their attendance and photos move under the meeting.
+  Future<int> migrateOldMeetings({required String adminUid, required String adminName}) async {
+    final flag = _fs.collection('config').doc('migration');
+    final f = await flag.get();
+    if (f.exists && f.data()?['privateMeetings'] == true) return 0;
+    final faculty = [for (final x in await allFaculty()) x.code];
+    final old = (await _meetings.get()).docs.where((d) => !(d.data().containsKey('hostUid'))).toList();
+    var n = 0;
+    for (final d in old) {
+      final rows = await _attendance.where('meetingId', isEqualTo: d.id).get();
+      final photos = await _meetingPhotos.where('meetingId', isEqualTo: d.id).get();
+      final writes = <void Function(WriteBatch)>[
+        for (final r in rows.docs)
+          (b) => b.set(_att(d.id).doc(docIdForCode((r.data()['facultyCode'] as String?) ?? r.id)), r.data()),
+        for (final p in photos.docs) (b) => b.set(_meetingRef(d.id).collection('mphotos').doc(p.id), p.data()),
+      ];
+      for (var i = 0; i < writes.length; i += 400) {
+        final batch = _fs.batch();
+        for (final w in writes.skip(i).take(400)) {
+          w(batch);
+        }
+        await batch.commit();
+      }
+      await _meetingRef(d.id).update({
+        'hostUid': adminUid,
+        'hostName': adminName,
+        'type': 'custom',
+        'invitees': faculty,
+        'mode': 'in_person',
+        'presentCount': rows.docs.length,
+      });
+      n++;
+    }
+    await flag.set({'privateMeetings': true, 'byUid': adminUid, 'ms': DateTime.now().millisecondsSinceEpoch});
+    return n;
   }
 
   // ---------------- Photos ----------------
@@ -452,19 +655,19 @@ class AppDb {
 
   // ---------------- Geotagged meeting photos ----------------
 
-  CollectionReference<Map<String, dynamic>> get _meetingPhotos => _fs.collection('meetingPhotos');
+  CollectionReference<Map<String, dynamic>> get _meetingPhotos => _fs.collection('meetingPhotos'); // old
+  CollectionReference<Map<String, dynamic>> _mphotos(String meetingId) => _meetingRef(meetingId).collection('mphotos');
 
-  Stream<List<MeetingPhoto>> meetingPhotosStream(String meetingId) => _meetingPhotos
-      .where('meetingId', isEqualTo: meetingId)
+  Stream<List<MeetingPhoto>> meetingPhotosStream(String meetingId) => _mphotos(meetingId)
       .snapshots()
       .map((s) => s.docs.map(MeetingPhoto.fromDoc).toList()..sort((a, b) => a.taken.compareTo(b.taken)));
 
   Future<void> addMeetingPhoto(MeetingPhoto p) async {
-    await _commit(_meetingPhotos.doc().set(p.toMap()));
+    await _commit(_mphotos(p.meetingId).doc().set(p.toMap()));
   }
 
-  Future<void> deleteMeetingPhoto(String id) async {
-    await _commit(_meetingPhotos.doc(id).delete());
+  Future<void> deleteMeetingPhoto(MeetingPhoto p) async {
+    await _commit(_mphotos(p.meetingId).doc(p.id).delete());
   }
 
   // ---------------- Funding calls ----------------
@@ -517,10 +720,11 @@ class AppDb {
       }));
 
   /// Every meeting, newest first, with this faculty member's status in it.
+  /// Meetings this person was invited to, newest first, with their status.
   Future<List<HistoryRow>> historyFor(String code) async {
     final c = normalizeCode(code);
-    final meetings = await allMeetings();
-    final mine = _entriesFrom(await _attendance.where('facultyCode', isEqualTo: c).get());
+    final meetings = [for (final m in await allMeetings()) if (m.invites(c)) m];
+    final mine = [for (final e in await _attendanceOf(meetings)) if (e.code == c) e];
     final byMeeting = {for (final e in mine) e.meetingId: e};
     return [for (final m in meetings) HistoryRow(m, byMeeting[m.id])];
   }

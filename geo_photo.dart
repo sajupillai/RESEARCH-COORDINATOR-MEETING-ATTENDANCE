@@ -311,7 +311,7 @@ class GeoPhotoViewer extends StatelessWidget {
     );
     if (ok != true || !context.mounted) return;
     Navigator.pop(context);
-    await AppDb.instance.deleteMeetingPhoto(photo.id!);
+    await AppDb.instance.deleteMeetingPhoto(photo);
   }
 
   @override

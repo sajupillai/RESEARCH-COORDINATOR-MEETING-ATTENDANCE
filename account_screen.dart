@@ -58,7 +58,7 @@ class AccountButton extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             title: Text(u?.name ?? ''),
             subtitle: Text('${u?.email ?? ''}\n'
-                '${u?.isCoordinator == true ? 'Coordinator' : 'Faculty'}'
+                '${u?.roleLabel ?? ''}'
                 '${(u?.facultyCode.isNotEmpty ?? false) ? '  •  ${u!.facultyCode}' : ''}'),
           ),
         ),
@@ -76,9 +76,9 @@ class AccountButton extends StatelessWidget {
             subtitle: const Text('Day before and 1 hour before'),
           ),
         ),
-        if (u?.isCoordinator ?? false)
+        if (u?.isAdmin ?? false)
           const PopupMenuItem(
-              value: 'users', child: ListTile(leading: Icon(Icons.manage_accounts), title: Text('App users'))),
+              value: 'users', child: ListTile(leading: Icon(Icons.manage_accounts), title: Text('App users & roles'))),
         const PopupMenuItem(
             value: 'share', child: ListTile(leading: Icon(Icons.share), title: Text('Share this app'))),
         const PopupMenuItem(
@@ -92,18 +92,18 @@ Future<void> showEditProfile(BuildContext context) async {
   final u = Session.instance.current;
   if (u == null) return;
   final name = TextEditingController(text: u.name);
-  final code = TextEditingController(text: u.facultyCode);
   final ok = await showDialog<bool>(
     context: context,
     builder: (ctx) => AlertDialog(
       title: const Text('My details'),
       content: Column(mainAxisSize: MainAxisSize.min, children: [
         TextField(controller: name, decoration: const InputDecoration(labelText: 'Name')),
-        TextField(
-          controller: code,
-          textCapitalization: TextCapitalization.characters,
-          decoration: const InputDecoration(labelText: 'Faculty code (as on your ID card)'),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(u.facultyCode.isEmpty ? '—' : u.facultyCode),
+          subtitle: const Text('Faculty code (only the admin can change it)'),
         ),
+        ListTile(contentPadding: EdgeInsets.zero, title: Text(u.roleLabel), subtitle: const Text('Role (set by the admin)')),
       ]),
       actions: [
         TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
@@ -112,57 +112,159 @@ Future<void> showEditProfile(BuildContext context) async {
     ),
   );
   if (ok == true && name.text.trim().isNotEmpty) {
-    await Session.instance.updateMyProfile(name: name.text, facultyCode: code.text);
+    await Session.instance.updateMyProfile(name: name.text);
   }
 }
 
-/// Coordinators choose who else may scan and edit (Coordinator)
-/// and who can only view (Faculty).
-class UsersScreen extends StatelessWidget {
+/// Admin: set each person's role (Management, Principal, HOD, Faculty),
+/// fix faculty codes, and remove accounts.
+class UsersScreen extends StatefulWidget {
   const UsersScreen({super.key});
+
+  @override
+  State<UsersScreen> createState() => _UsersScreenState();
+}
+
+class _UsersScreenState extends State<UsersScreen> {
+  String _search = '';
+  String _role = 'all';
+
+  void _err(Object e) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(authErrorText(e))));
+  }
+
+  Future<void> _editCode(AppUser u) async {
+    final c = TextEditingController(text: u.facultyCode);
+    final v = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Faculty code of ${u.name}'),
+        content: TextField(controller: c, textCapitalization: TextCapitalization.characters, autofocus: true),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (v == null) return;
+    try {
+      await Session.instance.setCode(u, v);
+    } catch (e) {
+      _err(e);
+    }
+  }
+
+  Future<void> _remove(AppUser u) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Remove this account?'),
+        content: Text('${u.name} (${u.email}) will lose access. Their attendance records stay. They can sign up again.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Remove')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await Session.instance.removeUser(u);
+    } catch (e) {
+      _err(e);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final me = Session.instance.current;
     return Scaffold(
-      appBar: AppBar(title: const Text('App users')),
+      appBar: AppBar(title: const Text('App users & roles')),
       body: StreamBuilder<List<AppUser>>(
         stream: Session.instance.allUsers(),
         builder: (context, snap) {
           if (snap.hasError) return Center(child: Text('Could not load users: ${snap.error}'));
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
           final users = snap.data!;
-          return ListView(children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Coordinators can scan ID cards and edit meetings and the faculty list. '
-                  'Faculty can see everyone\'s presence and absence, and their own history.'),
-            ),
+          final codeCount = <String, int>{};
+          for (final u in users) {
+            if (u.facultyCode.isNotEmpty) codeCount[u.facultyCode] = (codeCount[u.facultyCode] ?? 0) + 1;
+          }
+          final q = _search.trim().toLowerCase();
+          final shown = [
             for (final u in users)
-              SwitchListTile(
-                title: Text(u.name.isEmpty ? u.email : u.name),
-                subtitle: Text('${u.email}${u.facultyCode.isNotEmpty ? '  •  ${u.facultyCode}' : ''}'),
-                secondary: Icon(u.isCoordinator ? Icons.verified_user : Icons.person),
-                value: u.isCoordinator,
-                // You cannot remove your own coordinator access (so there is always one).
-                onChanged: u.uid == me?.uid
-                    ? null
-                    : (v) async {
-                        try {
-                          await Session.instance.setRole(u.uid, v ? 'coordinator' : 'faculty');
-                        } catch (e) {
-                          if (context.mounted) {
-                            ScaffoldMessenger.of(context)
-                                .showSnackBar(SnackBar(content: Text(authErrorText(e))));
-                          }
-                        }
-                      },
-              ),
+              if ((_role == 'all' || roleName(u.role) == roleName(_role)) &&
+                  (q.isEmpty ||
+                      u.name.toLowerCase().contains(q) ||
+                      u.email.toLowerCase().contains(q) ||
+                      u.facultyCode.toLowerCase().contains(q)))
+                u
+          ];
+          return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
             const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Switch on = Coordinator', textAlign: TextAlign.center,
-                  style: TextStyle(color: Colors.grey)),
+              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
+              child: Text('Management sees every meeting and hosts meetings for all faculty or HODs. '
+                  'Principal hosts meetings for HODs. HOD hosts meetings for their department. '
+                  'Faculty see only meetings they are invited to. Only the host can edit a meeting.'),
             ),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: TextField(
+                decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search name, email, code'),
+                onChanged: (v) => setState(() => _search = v),
+              ),
+            ),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(children: [
+                for (final r in ['all', ...kRoles])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: ChoiceChip(
+                      label: Text(r == 'all'
+                          ? 'All (${users.length})'
+                          : '${roleName(r)} (${users.where((u) => roleName(u.role) == roleName(r)).length})'),
+                      selected: _role == r,
+                      onSelected: (_) => setState(() => _role = r),
+                    ),
+                  ),
+              ]),
+            ),
+            for (final u in shown)
+              ListTile(
+                leading: CircleAvatar(child: Text(roleName(u.role).substring(0, 1))),
+                title: Text(u.name.isEmpty ? u.email : u.name),
+                subtitle: Text([
+                  u.email,
+                  if (u.facultyCode.isNotEmpty) u.facultyCode,
+                  if ((codeCount[u.facultyCode] ?? 0) > 1) '⚠ same code as another account',
+                ].join('  •  ')),
+                trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                  DropdownButton<String>(
+                    value: kRoles.contains(u.role) ? u.role : 'admin',
+                    underline: const SizedBox.shrink(),
+                    items: [for (final r in kRoles) DropdownMenuItem(value: r, child: Text(roleName(r)))],
+                    // You cannot change your own role (so there is always an admin).
+                    onChanged: u.uid == me?.uid
+                        ? null
+                        : (v) async {
+                            if (v == null) return;
+                            try {
+                              await Session.instance.setRole(u.uid, v);
+                            } catch (e) {
+                              _err(e);
+                            }
+                          },
+                  ),
+                  PopupMenuButton<String>(
+                    onSelected: (v) => v == 'code' ? _editCode(u) : _remove(u),
+                    itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'code', child: Text('Change faculty code')),
+                      if (u.uid != me?.uid) const PopupMenuItem(value: 'remove', child: Text('Remove account')),
+                    ],
+                  ),
+                ]),
+              ),
           ]);
         },
       ),

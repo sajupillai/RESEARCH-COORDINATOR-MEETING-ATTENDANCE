@@ -6,6 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
+import 'db.dart' show docIdForCode;
 import 'qr_parser.dart';
 
 const kAndroidPackage = 'edu.college.rc.faculty_attendance';
@@ -41,7 +42,7 @@ class AppUser {
   final String email;
   final String name;
   final String facultyCode;
-  final String role; // coordinator | faculty
+  final String role; // admin | management | principal | hod | faculty  ('coordinator' = old name of admin)
   final bool reminders; // meeting reminder notifications on this user's phones
   final int noticesSeenMs; // when this user last opened the notifications list
 
@@ -55,7 +56,20 @@ class AppUser {
     this.noticesSeenMs = 0,
   });
 
-  bool get isCoordinator => role == 'coordinator';
+  /// Admin: sets roles, manages the faculty list and funding calls.
+  bool get isAdmin => role == 'admin' || role == 'coordinator';
+  bool get isCoordinator => isAdmin; // old name, kept for the existing screens
+  bool get isManagement => role == 'management';
+  bool get isPrincipal => role == 'principal';
+  bool get isHod => role == 'hod';
+
+  /// Can see every meeting (view only unless they are the host).
+  bool get canViewAll => isAdmin || isManagement;
+
+  /// Can create meetings.
+  bool get canHost => isAdmin || isManagement || isPrincipal || isHod;
+
+  String get roleLabel => roleName(role);
 
   factory AppUser.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
     final m = d.data() ?? const {};
@@ -70,6 +84,16 @@ class AppUser {
     );
   }
 }
+
+const kRoles = ['admin', 'management', 'principal', 'hod', 'faculty'];
+
+String roleName(String role) => switch (role) {
+      'admin' || 'coordinator' => 'Admin',
+      'management' => 'Management',
+      'principal' => 'Principal',
+      'hod' => 'HOD',
+      _ => 'Faculty',
+    };
 
 /// Login, logout and user roles.
 class Session {
@@ -104,28 +128,77 @@ class Session {
     await _auth.signOut();
   }
 
+  CollectionReference<Map<String, dynamic>> get _codes => _fs.collection('codes');
+
   /// Creates the profile for the logged-in account. The very first account in
-  /// a new Firebase project becomes the coordinator; everyone after that
-  /// starts as faculty (a coordinator can promote them in "App users").
+  /// a new Firebase project becomes the admin; everyone after that starts as
+  /// faculty (the admin sets roles in "App users").
+  /// Each faculty code can belong to one account only (codes/{code}), so nobody
+  /// can use someone else's code to see their meetings.
   Future<void> createProfile({required String name, required String facultyCode}) async {
     final u = _auth.currentUser!;
+    final code = normalizeCode(facultyCode);
     final cfg = _fs.collection('config').doc('app');
+    final claim = _codes.doc(docIdForCode(code));
     await _fs.runTransaction((tx) async {
       final c = await tx.get(cfg);
       final first = !c.exists;
+      if (code.isNotEmpty) {
+        final cl = await tx.get(claim);
+        if (cl.exists && cl.data()?['uid'] != u.uid) {
+          throw const CodeTakenException();
+        }
+        tx.set(claim, {'uid': u.uid, 'code': code});
+      }
       tx.set(users.doc(u.uid), {
         'email': u.email ?? '',
         'name': name.trim(),
-        'facultyCode': normalizeCode(facultyCode),
-        'role': first ? 'coordinator' : 'faculty',
+        'facultyCode': code,
+        'codeId': code.isEmpty ? '' : docIdForCode(code),
+        'role': first ? 'admin' : 'faculty',
         'createdMs': DateTime.now().millisecondsSinceEpoch,
       });
       if (first) tx.set(cfg, {'firstCoordinator': u.uid});
     });
   }
 
-  Future<void> updateMyProfile({required String name, required String facultyCode}) =>
-      users.doc(current!.uid).update({'name': name.trim(), 'facultyCode': normalizeCode(facultyCode)});
+  /// Accounts made before codes were locked: claim the code now if it is free.
+  Future<void> claimMyCode() async {
+    final u = current;
+    if (u == null || u.facultyCode.isEmpty) return;
+    final claim = _codes.doc(docIdForCode(u.facultyCode));
+    try {
+      final cl = await claim.get();
+      if (!cl.exists) await claim.set({'uid': u.uid, 'code': u.facultyCode});
+    } catch (_) {
+      // Offline, or already claimed by someone else (the admin sees duplicates in App users).
+    }
+  }
+
+  /// Everyone can change their name. The faculty code is fixed once set;
+  /// only the admin can change it (App users).
+  Future<void> updateMyProfile({required String name}) => users.doc(current!.uid).update({'name': name.trim()});
+
+  /// Admin: change someone's faculty code (moves the code lock too).
+  Future<void> setCode(AppUser u, String newCode) async {
+    final code = normalizeCode(newCode);
+    final batch = _fs.batch();
+    if (u.facultyCode.isNotEmpty) batch.delete(_codes.doc(docIdForCode(u.facultyCode)));
+    if (code.isNotEmpty) batch.set(_codes.doc(docIdForCode(code)), {'uid': u.uid, 'code': code});
+    batch.update(users.doc(u.uid), {'facultyCode': code, 'codeId': code.isEmpty ? '' : docIdForCode(code)});
+    await batch.commit();
+  }
+
+  /// Admin: delete a user's profile (they can sign up again).
+  Future<void> removeUser(AppUser u) async {
+    final batch = _fs.batch();
+    if (u.facultyCode.isNotEmpty) {
+      final cl = await _codes.doc(docIdForCode(u.facultyCode)).get();
+      if (cl.data()?['uid'] == u.uid) batch.delete(cl.reference);
+    }
+    batch.delete(users.doc(u.uid));
+    await batch.commit();
+  }
 
   Future<void> markNoticesSeen() =>
       users.doc(current!.uid).update({'noticesSeenMs': DateTime.now().millisecondsSinceEpoch});
@@ -135,8 +208,15 @@ class Session {
   Future<void> setRole(String uid, String role) => users.doc(uid).update({'role': role});
 }
 
+class CodeTakenException implements Exception {
+  const CodeTakenException();
+  @override
+  String toString() => 'This faculty code is already used by another account. Check the code, or ask the admin.';
+}
+
 /// Plain-language message for Firebase login errors.
 String authErrorText(Object e) {
+  if (e is CodeTakenException) return e.toString();
   if (e is FirebaseAuthException) {
     return switch (e.code) {
       'invalid-email' => 'That email address is not valid.',
