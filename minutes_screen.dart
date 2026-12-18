@@ -103,7 +103,7 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
     pageFormat: PdfPageFormat.a4,
     margin: const pw.EdgeInsets.fromLTRB(48, 44, 48, 44),
     footer: (ctx) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text('KIT SM RC - Minutes of meeting', style: const pw.TextStyle(fontSize: 8, color: grey)),
+      pw.Text('CoordiNet - Minutes of meeting', style: const pw.TextStyle(fontSize: 8, color: grey)),
       pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),
     ]),
     build: (ctx) => [

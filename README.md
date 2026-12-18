@@ -1,4 +1,4 @@
-# RC Meeting Attendance (Faculty ID card barcode / QR)
+# CoordiNet – research meetings, attendance & funding calls
 
 An Android app for Research Coordinator meetings. The coordinator scans the barcode or QR code on each
 faculty member's college ID card. The app reads the **faculty code**, looks it up in the faculty list,
@@ -72,7 +72,7 @@ Export the faculty list from the old version (Faculty → ⋮ → Export list) a
      unzipped folder's contents. If the `.github` folder doesn't upload, create the file
      `.github/workflows/build-apk.yml` with **Add file → Create new file** and paste its contents.
 3. Open the **Actions** tab. The "Build Android APK" job runs automatically (about 6–10 minutes).
-4. When it shows a green tick, open the run and download **RC-Attendance-APK** (a zip with `app-release.apk`).
+4. When it shows a green tick, open the run and download **CoordiNet-APK** (a zip with `app-release.apk`).
 5. Copy the APK to an Android phone and open it. Allow "Install unknown apps" when asked.
 
 ## Or build on your own PC

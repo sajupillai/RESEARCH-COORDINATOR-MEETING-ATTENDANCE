@@ -60,15 +60,15 @@ jobs:
             flutter create --platforms=android,web --org edu.college.rc --project-name faculty_attendance .
           fi
           # Browser tab title and install name for the web version
-          sed -i 's|<title>[^<]*</title>|<title>KIT SM RC</title>|' web/index.html
-          sed -i 's|"name": "[^"]*"|"name": "KIT SM RC"|; s|"short_name": "[^"]*"|"short_name": "KIT SM RC"|' web/manifest.json
+          sed -i 's|<title>[^<]*</title>|<title>CoordiNet</title>|' web/index.html
+          sed -i 's|"name": "[^"]*"|"name": "CoordiNet"|; s|"short_name": "[^"]*"|"short_name": "CoordiNet"|' web/manifest.json
 
       - name: Camera permission and app name
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.CAMERA' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
-          sed -i 's|android:label="[^"]*"|android:label="KIT SM RC"|' $M
+          sed -i 's|android:label="[^"]*"|android:label="CoordiNet"|' $M
           # Meeting reminders: survive reboots, and the receivers that show scheduled notifications.
           grep -q 'RECEIVE_BOOT_COMPLETED' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application|' $M
@@ -187,26 +187,27 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: KIT-SM-RC-APK-build-${{ github.run_number }}
+          name: CoordiNet-APK-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
 
       # One direct link for phones (no zip):
-      # https://github.com/<owner>/<repo>/releases/latest/download/KIT-SM-RC.apk
-      # (RC-Attendance.apk is kept too, so links shared earlier keep working)
+      # https://github.com/<owner>/<repo>/releases/latest/download/CoordiNet.apk
+      # (KIT-SM-RC.apk and RC-Attendance.apk are kept too, so links shared earlier keep working)
       - name: Publish APK as a GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           N=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk CoordiNet.apk
           cp build/app/outputs/flutter-apk/app-release.apk KIT-SM-RC.apk
           cp build/app/outputs/flutter-apk/app-release.apk RC-Attendance.apk
-          if [ "$SIGNED" = "1" ]; then AAB=KIT-SM-RC.aab; else AAB=KIT-SM-RC-unsigned-test.aab; fi
+          if [ "$SIGNED" = "1" ]; then AAB=CoordiNet.aab; else AAB=CoordiNet-unsigned-test.aab; fi
           cp build/app/outputs/bundle/release/app-release.aab "$AAB"
-          gh release create "build-$N" KIT-SM-RC.apk RC-Attendance.apk "$AAB" \
+          gh release create "build-$N" CoordiNet.apk KIT-SM-RC.apk RC-Attendance.apk "$AAB" \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
-            --title "KIT SM RC build $N" \
-            --notes "Install on Android: open this page on the phone and tap KIT-SM-RC.apk." \
+            --title "CoordiNet build $N" \
+            --notes "Install on Android: open this page on the phone and tap CoordiNet.apk." \
             --latest
 
       # Web version for laptops: https://<owner>.github.io/<repo>/

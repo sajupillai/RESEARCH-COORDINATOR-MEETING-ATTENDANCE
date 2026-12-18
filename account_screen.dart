@@ -170,13 +170,13 @@ class UsersScreen extends StatelessWidget {
   }
 }
 
-const kApkLink = 'https://github.com/sajupillai/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/releases/latest/download/KIT-SM-RC.apk';
+const kApkLink = 'https://github.com/sajupillai/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/releases/latest/download/CoordiNet.apk';
 const kWebLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/';
 
 /// Sends the install links through WhatsApp, email, SMS...
 Future<void> shareThisApp() => SharePlus.instance.share(ShareParams(
-      subject: 'KIT SM RC app',
-      text: '📲 KIT SM RC – meeting attendance app\n\n'
+      subject: 'CoordiNet app',
+      text: '📲 CoordiNet – research meetings, attendance & funding calls\n\n'
           'Android phone (install):\n$kApkLink\n\n'
           'Open the link → tap the downloaded file → Install (allow "Install unknown apps" if asked) → Create an account.\n\n'
           'iPhone / laptop (no install):\n$kWebLink',
