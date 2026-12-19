@@ -398,6 +398,12 @@ class _CallDetail extends StatelessWidget {
         Text('Applying (${applicants.length})', style: Theme.of(context).textTheme.titleSmall),
         if (applicants.isEmpty)
           const Padding(padding: EdgeInsets.symmetric(vertical: 8), child: Text('No one has marked this yet.'))
+        else if (!((u?.canViewAll ?? false) || (u?.isPrincipal ?? false) || (u?.isHod ?? false)))
+          // Faculty see how many are applying, not who.
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(mine ? 'You and ${applicants.length - 1} other(s) are applying.' : '${applicants.length} faculty are applying.'),
+          )
         else
           for (final a in applicants)
             ListTile(

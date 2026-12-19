@@ -1,6 +1,8 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 
+import '../app_lock.dart';
 import '../session.dart';
 import 'history_screen.dart';
 
@@ -22,6 +24,24 @@ class AccountButton extends StatelessWidget {
       ),
     );
     if (ok == true) await Session.instance.signOut();
+  }
+
+  Future<void> _toggleLock(BuildContext context) async {
+    final u = Session.instance.current!;
+    final messenger = ScaffoldMessenger.of(context);
+    final on = await AppLock.instance.isOn(u.uid);
+    if (!on && !await AppLock.instance.available()) {
+      messenger.showSnackBar(const SnackBar(
+          content: Text('Set up a fingerprint, face or screen lock in your phone settings first.')));
+      return;
+    }
+    final now = await AppLock.instance.setOn(u.uid, !on);
+    messenger.showSnackBar(SnackBar(
+        content: Text(now
+            ? 'Fingerprint lock is on. CoordiNet will ask for it when it opens.'
+            : on
+                ? 'Fingerprint lock is off.'
+                : 'Fingerprint lock was not turned on.')));
   }
 
   @override
@@ -47,6 +67,8 @@ class AccountButton extends StatelessWidget {
             Navigator.push(context, MaterialPageRoute(builder: (_) => const UsersScreen()));
           case 'share':
             shareThisApp();
+          case 'lock':
+            _toggleLock(context);
           case 'logout':
             _logout(context);
         }
@@ -68,6 +90,9 @@ class AccountButton extends StatelessWidget {
               value: 'history', child: ListTile(leading: Icon(Icons.history), title: Text('My attendance'))),
         const PopupMenuItem(
             value: 'profile', child: ListTile(leading: Icon(Icons.edit), title: Text('Edit my details'))),
+        if (!kIsWeb)
+          const PopupMenuItem(
+              value: 'lock', child: ListTile(leading: Icon(Icons.fingerprint), title: Text('Fingerprint lock on/off'))),
         PopupMenuItem(
           value: 'reminders',
           child: ListTile(

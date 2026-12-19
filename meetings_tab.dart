@@ -12,40 +12,29 @@ import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'minutes_screen.dart';
 
-class MeetingsTab extends StatefulWidget {
-  const MeetingsTab({super.key});
+/// Keeps reminders, the 🔔 list and automatic minutes in step with every
+/// meeting this user can see (both portfolios). Started once at login.
+class MeetingSync {
+  static StreamSubscription<List<Meeting>>? _sub;
+  static final Set<String> _autoTried = {};
 
-  @override
-  State<MeetingsTab> createState() => MeetingsTabState();
-}
-
-class MeetingsTabState extends State<MeetingsTab> {
-  late final Stream<List<Meeting>> _stream = AppDb.instance.meetingsStream();
-  StreamSubscription<List<Meeting>>? _reminderSub;
-  String _filter = 'all'; // all | hosting | invited | online
-  final Set<String> _autoTried = {};
-
-  @override
-  void initState() {
-    super.initState();
-    // Keep this phone's reminders and the 🔔 list in step with the meeting list,
-    // and draft the minutes of meetings this user hosted once they end.
-    _reminderSub = AppDb.instance.meetingsStream().listen((list) {
+  static void start() {
+    _sub?.cancel();
+    _sub = AppDb.instance.meetingsStream().listen((list) {
       Reminders.instance.sync(list);
       NoticeCenter.instance.update(list);
       _autoMinutes(list);
     }, onError: (Object _) {});
   }
 
-  @override
-  void dispose() {
-    _reminderSub?.cancel();
-    super.dispose();
+  static void stop() {
+    _sub?.cancel();
+    _sub = null;
   }
 
   /// After a meeting ends, the host's app writes a first draft of the minutes
   /// (agenda items + attendance). The host then fills in decisions.
-  Future<void> _autoMinutes(List<Meeting> list) async {
+  static Future<void> _autoMinutes(List<Meeting> list) async {
     final me = Session.instance.current;
     if (me == null) return;
     final now = DateTime.now();
@@ -55,21 +44,29 @@ class MeetingsTabState extends State<MeetingsTab> {
       try {
         final a = await MinutesAttendance.load(m);
         final mm = draftMinutes(m);
-        final draft = MeetingMinutes(
-          chair: me.name,
-          items: mm.items,
-          preparedBy: me.name,
-          preparedAt: DateTime.now(),
-        );
+        final draft = MeetingMinutes(chair: me.name, items: mm.items, preparedBy: me.name, preparedAt: DateTime.now());
         await AppDb.instance.saveMinutes(m.id!, draft, minutesText(m, draft, a), auto: true);
       } catch (_) {
         // Try again next time the app opens.
       }
     }
   }
+}
+
+class MeetingsTab extends StatefulWidget {
+  final String portfolio; // 'meet' | 'rnd'
+  const MeetingsTab({super.key, this.portfolio = 'meet'});
+
+  @override
+  State<MeetingsTab> createState() => MeetingsTabState();
+}
+
+class MeetingsTabState extends State<MeetingsTab> {
+  late final Stream<List<Meeting>> _stream = AppDb.instance.meetingsStream();
+  String _filter = 'all'; // all | hosting | invited | online
 
   Future<void> _newMeeting() async {
-    final m = await showMeetingForm(context);
+    final m = await showMeetingForm(context, portfolio: widget.portfolio);
     if (m == null) return;
     final id = await AppDb.instance.saveMeeting(m);
     if (!mounted) return;
@@ -85,7 +82,7 @@ class MeetingsTabState extends State<MeetingsTab> {
     final myCode = me?.facultyCode ?? '';
     return Scaffold(
       appBar: AppBar(
-        title: Text(me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}'),
+        title: Text(widget.portfolio == 'rnd' ? 'R&D meetings' : (me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}')),
         actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
       floatingActionButton: canHost
@@ -102,7 +99,7 @@ class MeetingsTabState extends State<MeetingsTab> {
             return _Empty(icon: Icons.cloud_off, text: 'Could not load meetings.\n${snap.error}');
           }
           if (!snap.hasData) return const Center(child: CircularProgressIndicator());
-          final all = snap.data!;
+          final all = [for (final m in snap.data!) if (m.portfolio == widget.portfolio) m];
           final meetings = [
             for (final m in all)
               if (_filter == 'all' ||
@@ -200,16 +197,17 @@ class _Empty extends StatelessWidget {
 }
 
 /// Create or edit a meeting (full screen).
-Future<Meeting?> showMeetingForm(BuildContext context, {Meeting? existing}) {
+Future<Meeting?> showMeetingForm(BuildContext context, {Meeting? existing, String portfolio = 'meet'}) {
   return Navigator.push<Meeting>(
     context,
-    MaterialPageRoute(fullscreenDialog: true, builder: (_) => _MeetingForm(existing: existing)),
+    MaterialPageRoute(fullscreenDialog: true, builder: (_) => _MeetingForm(existing: existing, portfolio: portfolio)),
   );
 }
 
 class _MeetingForm extends StatefulWidget {
   final Meeting? existing;
-  const _MeetingForm({this.existing});
+  final String portfolio;
+  const _MeetingForm({this.existing, this.portfolio = 'meet'});
 
   @override
   State<_MeetingForm> createState() => _MeetingFormState();
@@ -227,6 +225,7 @@ class _MeetingFormState extends State<_MeetingForm> {
   late String _mode;
   late String _type;
   late Set<String> _invitees;
+  late String _portfolio;
 
   List<Faculty> _faculty = const [];
   List<AppUser> _users = const [];
@@ -251,6 +250,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     _type = e?.type ?? (_types.isEmpty ? 'custom' : _types.first.id);
     if (!_types.any((t) => t.id == _type) && _types.isNotEmpty) _type = _types.first.id;
     _invitees = {...?e?.invitees};
+    _portfolio = e?.portfolio ?? widget.portfolio;
     _load();
   }
 
@@ -365,6 +365,7 @@ class _MeetingFormState extends State<_MeetingForm> {
         mode: _mode,
         onlineLink: _mode == 'in_person' ? '' : _link.text.trim(),
         durationMin: _duration,
+        portfolio: _portfolio,
       ),
     );
   }
@@ -382,6 +383,14 @@ class _MeetingFormState extends State<_MeetingForm> {
           : Form(
               key: _formKey,
               child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 48), children: [
+                SegmentedButton<String>(
+                  segments: const [
+                    ButtonSegment(value: 'meet', icon: Icon(Icons.groups), label: Text('Meetings')),
+                    ButtonSegment(value: 'rnd', icon: Icon(Icons.science), label: Text('Research & Dev.')),
+                  ],
+                  selected: {_portfolio},
+                  onSelectionChanged: (s) => setState(() => _portfolio = s.first),
+                ),
                 DropdownButtonFormField<String>(
                   initialValue: _type,
                   isExpanded: true,

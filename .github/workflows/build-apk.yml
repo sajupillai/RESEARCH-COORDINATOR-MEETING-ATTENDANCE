@@ -17,14 +17,14 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart; do
+          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
                    login_screen.dart account_screen.dart history_screen.dart \
                    dashboard_tab.dart dept_filter.dart photo_widgets.dart \
                    notifications_screen.dart geo_photo.dart funding_tab.dart \
-                   funding_import.dart minutes_screen.dart; do
+                   funding_import.dart minutes_screen.dart rnd_screens.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/
@@ -114,6 +114,12 @@ jobs:
           open(p, 'w').write(s)
           PY
           cat $M
+
+      - name: Fingerprint unlock needs a FragmentActivity
+        run: |
+          F=$(find android/app/src/main -name 'MainActivity.kt' | head -1)
+          sed -i 's/import io.flutter.embedding.android.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/; s/: FlutterActivity()/: FlutterFragmentActivity()/' "$F"
+          cat "$F"
 
       - name: Raise Android SDK versions if needed
         run: |

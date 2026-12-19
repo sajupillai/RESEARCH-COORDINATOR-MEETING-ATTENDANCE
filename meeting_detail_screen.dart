@@ -44,6 +44,14 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     return m.hostUid.isNotEmpty ? m.hostUid == me.uid : me.isAdmin;
   }
 
+  /// Who may see the full present / absent lists: the host, admin,
+  /// management and the principal. Others see only their own status.
+  bool get _seesLists {
+    final me = Session.instance.current;
+    if (me == null) return false;
+    return _canEdit || me.canViewAll || me.isPrincipal;
+  }
+
   bool get _invitedMe {
     final me = Session.instance.current;
     return me != null && me.facultyCode.isNotEmpty && (_meeting?.invitees.contains(me.facultyCode) ?? false);
@@ -196,7 +204,20 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
   Widget build(BuildContext context) {
     return StreamBuilder<Meeting?>(
       stream: _meetingStream,
-      builder: (context, ms) => StreamBuilder<List<AttendanceEntry>>(
+      builder: (context, ms) {
+        if (ms.hasData && ms.data != null) _meeting = ms.data;
+        if (!ms.hasError && ms.connectionState == ConnectionState.waiting) {
+          return const Scaffold(body: Center(child: CircularProgressIndicator()));
+        }
+        if (ms.hasError || ms.data == null || _seesLists) return _fullView(context, ms);
+        return _MyStatusView(meeting: ms.data!, onJoin: _join, invited: _invitedMe);
+      },
+    );
+  }
+
+  Widget _fullView(BuildContext context, AsyncSnapshot<Meeting?> ms) {
+    return Builder(
+      builder: (context) => StreamBuilder<List<AttendanceEntry>>(
         stream: _attStream,
         builder: (context, as) => StreamBuilder<List<Faculty>>(
           stream: _facStream,
@@ -360,6 +381,65 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               ),
           ],
         ),
+    );
+  }
+}
+
+/// What a faculty member sees: the meeting, agenda, minutes, photos and
+/// only their own attendance.
+class _MyStatusView extends StatelessWidget {
+  final Meeting meeting;
+  final VoidCallback onJoin;
+  final bool invited;
+  const _MyStatusView({required this.meeting, required this.onJoin, required this.invited});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = meeting;
+    final me = Session.instance.current!;
+    final timeFmt = DateFormat('h:mm a');
+    return Scaffold(
+      appBar: AppBar(title: Text(m.title)),
+      body: ListView(padding: const EdgeInsets.only(bottom: 48), children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Text(
+            '${DateFormat('EEE, d MMM yyyy • h:mm a').format(m.start)}'
+            '${m.venue.isNotEmpty ? '  •  ${m.venue}' : ''}\n'
+            'Ends ${timeFmt.format(m.end)}  •  Late after ${timeFmt.format(m.lateCutoff)}\n'
+            'Host: ${m.hostName.isEmpty ? '—' : m.hostName}',
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
+        ),
+        if (m.isOnline) _OnlineCard(meeting: m, onJoin: onJoin, invited: invited),
+        if (me.facultyCode.isNotEmpty)
+          StreamBuilder<AttendanceEntry?>(
+            stream: AppDb.instance.myAttendanceStream(m.id!, me.facultyCode),
+            builder: (context, snap) {
+              final e = snap.data;
+              final now = DateTime.now();
+              final (icon, color, text) = e != null
+                  ? (e.status == 'Late' ? Icons.schedule : Icons.check_circle,
+                      e.status == 'Late' ? Colors.orange : Colors.green,
+                      'You were marked ${e.status} at ${timeFmt.format(e.time)}${e.method == 'Online' ? ' (online)' : ''}')
+                  : now.isBefore(m.start)
+                      ? (Icons.event, Colors.blueGrey, 'Not started yet')
+                      : m.hasEnded
+                          ? (Icons.cancel, Colors.red, 'You were not marked present')
+                          : (Icons.hourglass_top, Colors.blueGrey, 'Not marked yet');
+              return Card(
+                margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                child: ListTile(
+                  leading: Icon(icon, color: color, size: 32),
+                  title: const Text('Your attendance'),
+                  subtitle: Text(text),
+                ),
+              );
+            },
+          ),
+        _AgendaCard(meeting: m, canEdit: false),
+        MeetingPhotosCard(meeting: m, canEdit: false),
+      ]),
     );
   }
 }

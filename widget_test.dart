@@ -7,6 +7,7 @@ import 'package:faculty_attendance/screens/funding_import.dart';
 import 'package:faculty_attendance/screens/minutes_screen.dart';
 import 'package:faculty_attendance/qr_parser.dart';
 import 'package:faculty_attendance/session.dart';
+import 'package:faculty_attendance/rnd.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
@@ -171,5 +172,21 @@ void main() {
     expect(m.end, DateTime(2026, 12, 18, 11, 30));
     expect(m.isOnline, isTrue);
     expect(m.isInPerson, isFalse);
+  });
+
+  test('R&D records survive a save and load', () {
+    const p = Project(ownerUid: 'u1', ownerName: 'Dr. A', department: 'EEE', title: 'Smart grid', agency: 'DST', amountLakh: 25.5, status: 'Sanctioned');
+    final back = Project.fromMap('x', Map<String, dynamic>.from(p.toMap()));
+    expect(back.title, 'Smart grid');
+    expect(back.amountLakh, 25.5);
+    expect(back.department, 'EEE');
+    const pub = Publication(ownerUid: 'u1', ownerName: 'Dr. A', type: 'Patent granted', title: 'Sensor', year: 2026);
+    expect(Publication.fromMap('y', Map<String, dynamic>.from(pub.toMap())).isPatent, isTrue);
+  });
+
+  test('viewer roles decide who sees others', () {
+    expect(const Viewer(uid: 'a', name: 'A', code: 'F1', viewAll: false).seesOthers, isFalse);
+    expect(const Viewer(uid: 'a', name: 'A', code: 'F1', viewAll: false, role: 'hod').seesOthers, isTrue);
+    expect(const Viewer(uid: 'a', name: 'A', code: 'F1', viewAll: true, role: 'management').seesOthers, isTrue);
   });
 }

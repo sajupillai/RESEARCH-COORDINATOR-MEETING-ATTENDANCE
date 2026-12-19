@@ -82,6 +82,7 @@ class Meeting {
   final String onlineLink; // Google Meet / Zoom / Teams link
   final int durationMin;
   final bool autoMinutes; // minutes draft was made automatically after the meeting
+  final String portfolio; // 'rnd' (Research & Development) | 'meet' (Meetings)
 
   const Meeting({
     this.id,
@@ -104,6 +105,7 @@ class Meeting {
     this.onlineLink = '',
     this.durationMin = 60,
     this.autoMinutes = false,
+    this.portfolio = 'meet',
   });
 
   bool get isOnline => mode == 'online' || mode == 'hybrid';
@@ -136,6 +138,7 @@ class Meeting {
         onlineLink: onlineLink,
         durationMin: durationMin,
         autoMinutes: autoMinutes,
+        portfolio: portfolio,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -155,6 +158,7 @@ class Meeting {
         'mode': mode,
         'onlineLink': onlineLink,
         'durationMin': durationMin,
+        'portfolio': portfolio,
       };
 
   factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -180,6 +184,9 @@ class Meeting {
       onlineLink: (m['onlineLink'] as String?) ?? '',
       durationMin: (m['durationMin'] as num?)?.toInt() ?? 60,
       autoMinutes: m['autoMinutes'] == true,
+      // Older meetings have no portfolio: research-coordinator meetings
+      // ("Choose people") go to R&D, the role-based ones to Meetings.
+      portfolio: (m['portfolio'] as String?) ?? (((m['type'] as String?) ?? 'custom') == 'custom' ? 'rnd' : 'meet'),
     );
   }
 }
@@ -214,7 +221,11 @@ class Viewer {
   final String name;
   final String code;
   final bool viewAll; // admin and management see every meeting
-  const Viewer({required this.uid, required this.name, required this.code, required this.viewAll});
+  final String role; // admin | management | principal | hod | faculty
+  const Viewer({required this.uid, required this.name, required this.code, required this.viewAll, this.role = 'faculty'});
+
+  /// Can see other people's attendance (lists, reports, dashboard).
+  bool get seesOthers => viewAll || role == 'principal' || role == 'hod';
 }
 
 class AttendanceEntry {
@@ -525,6 +536,32 @@ class AppDb {
 
   Future<List<AttendanceEntry>> attendanceFor(String meetingId) async => _entriesFrom(await _att(meetingId).get());
 
+  /// One person's own mark in a meeting (faculty may read only their own).
+  Stream<AttendanceEntry?> myAttendanceStream(String meetingId, String code) => _att(meetingId)
+      .doc(docIdForCode(normalizeCode(code)))
+      .snapshots()
+      .map((d) => d.exists ? AttendanceEntry.fromMap(d.data()!) : null);
+
+  Future<AttendanceEntry?> _myEntry(String meetingId, String code) async {
+    try {
+      final d = await _att(meetingId).doc(docIdForCode(code)).get();
+      return d.exists ? AttendanceEntry.fromMap(d.data()!) : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// HOD: their department, from their own faculty record.
+  Future<String> myDepartment() async {
+    final c = viewer?.code ?? '';
+    if (c.isEmpty) return '';
+    try {
+      return (await getFaculty(c))?.department ?? '';
+    } catch (_) {
+      return '';
+    }
+  }
+
   /// Attendance of all these meetings (admin/management read it in one go).
   Future<List<AttendanceEntry>> _attendanceOf(List<Meeting> meetings) async {
     if (viewer?.viewAll ?? false) {
@@ -532,13 +569,20 @@ class AppDb {
       final all = _entriesFrom(await _fs.collectionGroup('att').get());
       return [for (final e in all) if (ids.contains(e.meetingId)) e];
     }
-    final parts = await Future.wait([for (final m in meetings) attendanceFor(m.id!)]);
+    // Lists this user may not read (not host, not principal) are skipped.
+    final parts = await Future.wait([
+      for (final m in meetings) attendanceFor(m.id!).catchError((Object _) => <AttendanceEntry>[]),
+    ]);
     return [for (final p in parts) ...p];
   }
 
   /// Attendance % per faculty member, counting only meetings they were invited to.
   Future<List<FacultySummary>> facultySummary() async {
-    final faculty = await allFaculty();
+    var faculty = await allFaculty();
+    if (viewer?.role == 'hod') {
+      final dept = await myDepartment();
+      faculty = [for (final f in faculty) if (f.department.trim() == dept.trim()) f];
+    }
     final now = DateTime.now();
     final meetings = [for (final m in await allMeetings()) if (!m.start.isAfter(now)) m];
     final all = await _attendanceOf(meetings);
@@ -564,6 +608,10 @@ class AppDb {
     var faculty = results[1] as List<Faculty>;
     if (!(viewer?.viewAll ?? false)) {
       faculty = [for (final f in faculty) if (meetings.any((m) => m.invites(f.code) && m.invitees.isNotEmpty)) f];
+    }
+    if (viewer?.role == 'hod') {
+      final dept = await myDepartment();
+      faculty = [for (final f in faculty) if (f.department.trim() == dept.trim()) f];
     }
     return DashboardData(meetings, faculty, await _attendanceOf(meetings));
   }
@@ -724,7 +772,13 @@ class AppDb {
   Future<List<HistoryRow>> historyFor(String code) async {
     final c = normalizeCode(code);
     final meetings = [for (final m in await allMeetings()) if (m.invites(c)) m];
-    final mine = [for (final e in await _attendanceOf(meetings)) if (e.code == c) e];
+    final List<AttendanceEntry> mine;
+    if (c == normalizeCode(viewer?.code ?? '') && !(viewer?.seesOthers ?? false)) {
+      // Faculty read only their own mark in each meeting.
+      mine = [for (final e in await Future.wait([for (final m in meetings) _myEntry(m.id!, c)])) if (e != null) e];
+    } else {
+      mine = [for (final e in await _attendanceOf(meetings)) if (e.code == c) e];
+    }
     final byMeeting = {for (final e in mine) e.meetingId: e};
     return [for (final m in meetings) HistoryRow(m, byMeeting[m.id])];
   }

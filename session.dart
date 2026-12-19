@@ -170,6 +170,9 @@ class Session {
     try {
       final cl = await claim.get();
       if (!cl.exists) await claim.set({'uid': u.uid, 'code': u.facultyCode});
+      // Older accounts: store the code's id too (the rules use it to find the department).
+      final me = await users.doc(u.uid).get();
+      if (me.data()?['codeId'] == null) await users.doc(u.uid).update({'codeId': docIdForCode(u.facultyCode)});
     } catch (_) {
       // Offline, or already claimed by someone else (the admin sees duplicates in App users).
     }
