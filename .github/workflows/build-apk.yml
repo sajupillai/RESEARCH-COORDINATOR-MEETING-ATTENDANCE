@@ -216,6 +216,8 @@ jobs:
           flutter build web --release --base-href "/${{ github.event.repository.name }}/"
           # Privacy policy for the Play Store listing: https://<owner>.github.io/<repo>/privacy.html
           cp privacy.html build/web/privacy.html
+          # Install page with a clean link: https://<owner>.github.io/<repo>/install/
+          mkdir -p build/web/install && cp install/index.html build/web/install/index.html
 
       - name: Publish web app (gh-pages branch)
         uses: peaceiris/actions-gh-pages@v4

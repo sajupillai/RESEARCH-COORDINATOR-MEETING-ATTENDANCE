@@ -274,12 +274,12 @@ class _UsersScreenState extends State<UsersScreen> {
 
 const kApkLink = 'https://github.com/sajupillai/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/releases/latest/download/CoordiNet.apk';
 const kWebLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/';
+const kInstallLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/install/';
 
 /// Sends the install links through WhatsApp, email, SMS...
 Future<void> shareThisApp() => SharePlus.instance.share(ShareParams(
       subject: 'CoordiNet app',
-      text: '📲 CoordiNet – research meetings, attendance & funding calls\n\n'
-          'Android phone (install):\n$kApkLink\n\n'
-          'Open the link → tap the downloaded file → Install (allow "Install unknown apps" if asked) → Create an account.\n\n'
-          'iPhone / laptop (no install):\n$kWebLink',
+      text: '📲 CoordiNet – meetings, attendance, minutes & funding calls\n\n'
+          'Get the app (Android phone, laptop or iPhone):\n$kInstallLink\n\n'
+          'Sign up with your email and your faculty code exactly as on your ID card.',
     ));
