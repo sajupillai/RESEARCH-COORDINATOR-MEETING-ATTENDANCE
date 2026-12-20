@@ -120,6 +120,19 @@ service cloud.firestore {
       allow update, delete: if false;
     }
 
+    // Minutes reference codes (KIT/HOD-F/...): admin sets them.
+    match /config/minutes {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // One counter per series; a host can only take the next number.
+    match /counters/{id} {
+      allow read: if canHost();
+      allow create: if canHost() && request.resource.data.last == 1;
+      allow update: if canHost() && request.resource.data.last == resource.data.last + 1;
+    }
+
     match /config/migration {
       allow read: if signedIn();
       allow write: if isAdmin();

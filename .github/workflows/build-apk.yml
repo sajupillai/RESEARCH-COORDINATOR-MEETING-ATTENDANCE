@@ -24,7 +24,7 @@ jobs:
                    login_screen.dart account_screen.dart history_screen.dart \
                    dashboard_tab.dart dept_filter.dart photo_widgets.dart \
                    notifications_screen.dart geo_photo.dart funding_tab.dart \
-                   funding_import.dart minutes_screen.dart rnd_screens.dart page_banner.dart; do
+                   funding_import.dart minutes_screen.dart rnd_screens.dart page_banner.dart minutes_register.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/
@@ -33,7 +33,8 @@ jobs:
 
       - name: Add Firebase config (google-services.json)
         run: |
-          mkdir -p assets/firebase
+          mkdir -p assets/firebase assets/letterhead
+          cp letterhead/*.png assets/letterhead/
           echo "Firebase config goes here" > assets/firebase/README.txt
           if [ -f google-services.json ]; then
             cp google-services.json assets/firebase/google-services.json

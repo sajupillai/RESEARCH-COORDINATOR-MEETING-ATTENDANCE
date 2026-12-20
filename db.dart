@@ -83,6 +83,8 @@ class Meeting {
   final int durationMin;
   final bool autoMinutes; // minutes draft was made automatically after the meeting
   final String portfolio; // 'rnd' (Research & Development) | 'meet' (Meetings)
+  final String minutesRef; // e.g. KIT/HOD-F/001 (given when the host first saves the minutes)
+  final int minutesIssuedMs;
 
   const Meeting({
     this.id,
@@ -106,7 +108,12 @@ class Meeting {
     this.durationMin = 60,
     this.autoMinutes = false,
     this.portfolio = 'meet',
+    this.minutesRef = '',
+    this.minutesIssuedMs = 0,
   });
+
+  bool get hasMinutes => minutesDoc != null || minutes.trim().isNotEmpty;
+  DateTime? get minutesIssued => minutesIssuedMs == 0 ? null : DateTime.fromMillisecondsSinceEpoch(minutesIssuedMs);
 
   bool get isOnline => mode == 'online' || mode == 'hybrid';
   bool get isInPerson => mode != 'online';
@@ -139,6 +146,8 @@ class Meeting {
         durationMin: durationMin,
         autoMinutes: autoMinutes,
         portfolio: portfolio,
+        minutesRef: minutesRef,
+        minutesIssuedMs: minutesIssuedMs,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -187,6 +196,8 @@ class Meeting {
       // Older meetings have no portfolio: research-coordinator meetings
       // ("Choose people") go to R&D, the role-based ones to Meetings.
       portfolio: (m['portfolio'] as String?) ?? (((m['type'] as String?) ?? 'custom') == 'custom' ? 'rnd' : 'meet'),
+      minutesRef: (m['minutesRef'] as String?) ?? '',
+      minutesIssuedMs: (m['minutesIssuedMs'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -214,6 +225,35 @@ List<MeetingType> typesFor(String role) {
   final r = role == 'coordinator' ? 'admin' : role;
   return [for (final t in kMeetingTypes) if (t.hosts.contains(r)) t];
 }
+
+/// Reference-number codes for minutes: PREFIX/TAG/001, one series per meeting type.
+class MinutesCodes {
+  final String prefix;
+  final Map<String, String> tags; // meeting type id -> tag
+  const MinutesCodes({this.prefix = 'KIT', this.tags = kDefaultMinutesTags});
+
+  String tagFor(String type) => tags[type] ?? kDefaultMinutesTags[type] ?? 'MRM';
+
+  Map<String, Object?> toMap() => {'prefix': prefix, 'tags': tags};
+
+  factory MinutesCodes.fromMap(Map<String, dynamic>? m) => m == null
+      ? const MinutesCodes()
+      : MinutesCodes(
+          prefix: (m['prefix'] as String?)?.trim().isNotEmpty == true ? (m['prefix'] as String).trim() : 'KIT',
+          tags: {...kDefaultMinutesTags, ...Map<String, dynamic>.from((m['tags'] as Map?) ?? const {}).map((k, v) => MapEntry(k, '$v'))},
+        );
+}
+
+const kDefaultMinutesTags = {
+  'principal_hod': 'P-HOD',
+  'mgmt_hod': 'M-HOD',
+  'hod_faculty': 'HOD-F',
+  'mgmt_all': 'M-AF',
+  'custom': 'MRM',
+};
+
+/// KIT/HOD-F/7 -> KIT/HOD-F/007
+String formatMinutesRef(String prefix, String tag, int n) => '$prefix/$tag/${n.toString().padLeft(3, '0')}';
 
 /// Who is looking: decides which meetings are loaded.
 class Viewer {
@@ -448,6 +488,39 @@ class AppDb {
         if (auto) 'autoMinutes': true,
         'updatedMs': DateTime.now().millisecondsSinceEpoch,
       }));
+
+  // ---------------- Minutes reference numbers ----------------
+
+  DocumentReference<Map<String, dynamic>> get _codesDoc => _fs.collection('config').doc('minutes');
+
+  Future<MinutesCodes> minutesCodes() async {
+    try {
+      return MinutesCodes.fromMap((await _codesDoc.get()).data());
+    } catch (_) {
+      return const MinutesCodes();
+    }
+  }
+
+  Future<void> saveMinutesCodes(MinutesCodes c) => _codesDoc.set(c.toMap());
+
+  /// Gives the meeting's minutes the next number in its type's series
+  /// (once only). Returns the reference, e.g. KIT/HOD-F/004.
+  Future<String> issueMinutesRef(String meetingId) async {
+    final codes = await minutesCodes();
+    return _fs.runTransaction((tx) async {
+      final mref = _meetingRef(meetingId);
+      final m = Meeting.fromDoc(await tx.get(mref));
+      if (m.minutesRef.isNotEmpty) return m.minutesRef;
+      final tag = codes.tagFor(m.type);
+      final counter = _fs.collection('counters').doc('${codes.prefix}_$tag'.replaceAll(RegExp(r'[^A-Za-z0-9_-]'), '_'));
+      final c = await tx.get(counter);
+      final next = ((c.data()?['last'] as num?)?.toInt() ?? 0) + 1;
+      final ref = formatMinutesRef(codes.prefix, tag, next);
+      tx.set(counter, {'last': next, 'prefix': codes.prefix, 'tag': tag});
+      tx.update(mref, {'minutesRef': ref, 'minutesIssuedMs': DateTime.now().millisecondsSinceEpoch});
+      return ref;
+    });
+  }
 
   Future<void> deleteMeeting(String id) async {
     final rows = await _att(id).get();

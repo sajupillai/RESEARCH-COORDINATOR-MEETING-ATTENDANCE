@@ -199,4 +199,12 @@ void main() {
     expect(a.sizeText, '2.3 MB');
     expect(mimeFor('Front.JPG'), 'image/jpeg');
   });
+
+  test('minutes reference numbers', () {
+    expect(formatMinutesRef('KIT', 'HOD-F', 7), 'KIT/HOD-F/007');
+    expect(formatMinutesRef('KIT', 'MRM', 123), 'KIT/MRM/123');
+    final c = MinutesCodes.fromMap({'prefix': 'KIT', 'tags': {'hod_faculty': 'DEPT'}});
+    expect(c.tagFor('hod_faculty'), 'DEPT');
+    expect(c.tagFor('principal_hod'), 'P-HOD');
+  });
 }

@@ -19,6 +19,7 @@ import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/minutes_register.dart';
 import 'screens/page_banner.dart';
 import 'screens/reports_tab.dart';
 import 'screens/rnd_screens.dart';
@@ -361,6 +362,8 @@ class _PortfolioHome extends StatelessWidget {
           'Join Meet / Zoom links; attendance is marked automatically'),
       _Feature('meet', 'Meetings', Icons.description, const Color(0xFF6D4C41), 'Minutes of meeting',
           'Drafted from the agenda when a meeting ends; share as PDF'),
+      _Feature('meet', 'register', Icons.folder_copy, const Color(0xFF7B1E3A), 'Minutes register',
+          'All minutes on KIT letterhead with reference numbers; search by type, number, date'),
       if (seesOthers)
         _Feature('meet', 'Dashboard', Icons.insights, const Color(0xFF8E24AA), 'Dashboard',
             'Attendance %, monthly trend, departments, below 75%'),
@@ -468,7 +471,9 @@ class _PortfolioHome extends StatelessWidget {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: f.color.withValues(alpha: 0.25))),
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTap: () => onOpen(f.portfolio, f.tab),
+            onTap: () => f.tab == 'register'
+                ? Navigator.push(context, MaterialPageRoute(builder: (_) => const MinutesRegisterScreen()))
+                : onOpen(f.portfolio, f.tab),
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [

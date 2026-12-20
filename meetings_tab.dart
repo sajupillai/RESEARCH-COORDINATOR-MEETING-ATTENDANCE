@@ -10,6 +10,7 @@ import '../session.dart';
 import 'account_screen.dart';
 import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
+import 'minutes_register.dart';
 import 'minutes_screen.dart';
 import 'page_banner.dart';
 
@@ -87,7 +88,16 @@ class MeetingsTabState extends State<MeetingsTab> {
       appBar: colouredAppBar(
         title: rnd ? 'R&D meetings' : (me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}'),
         colors: colors,
-        actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
+        actions: [
+          IconButton(
+            tooltip: 'Minutes register',
+            icon: const Icon(Icons.description_outlined),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MinutesRegisterScreen())),
+          ),
+          const NotificationBell(),
+          const AccountButton(),
+          const SizedBox(width: 8),
+        ],
       ),
       floatingActionButton: canHost
           ? FloatingActionButton.extended(

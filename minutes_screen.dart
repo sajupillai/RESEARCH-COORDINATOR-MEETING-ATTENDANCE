@@ -1,6 +1,7 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
@@ -54,6 +55,7 @@ String _names(Iterable<String> names) => names.isEmpty ? '—' : names.join(', '
 /// Plain-text minutes (saved on the meeting, and shared on WhatsApp).
 String minutesText(Meeting m, MeetingMinutes mm, MinutesAttendance a) {
   final b = StringBuffer()
+    ..write(m.minutesRef.isEmpty ? '' : 'Ref. No.: ${m.minutesRef}\n')
     ..writeln('MINUTES OF THE MEETING')
     ..writeln(m.title)
     ..writeln(_dt.format(m.start))
@@ -98,86 +100,183 @@ String _safe(String s) => s
     .replaceAll('•', '-')
     .replaceAll(RegExp(r'[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]'), '?');
 
+/// The KIT letterhead (header and footer cut from the official letterhead).
+Future<(pw.MemoryImage?, pw.MemoryImage?)> _letterhead() async {
+  try {
+    final h = await rootBundle.load('assets/letterhead/header.png');
+    final f = await rootBundle.load('assets/letterhead/footer.png');
+    return (pw.MemoryImage(h.buffer.asUint8List()), pw.MemoryImage(f.buffer.asUint8List()));
+  } catch (_) {
+    return (null, null); // e.g. in tests: plain pages
+  }
+}
+
+final _dd = DateFormat('dd.MM.yyyy');
+final _tm = DateFormat('h:mm a');
+
+/// Minutes on the institution's letterhead, with the reference number.
 Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
-  final doc = pw.Document(title: _safe('Minutes - ${m.title}'));
-  const blue = PdfColor.fromInt(0xFF1E5AA8);
+  final (header, footer) = await _letterhead();
+  final doc = pw.Document(title: _safe('Minutes - ${m.minutesRef.isEmpty ? m.title : m.minutesRef}'));
+  const ink = PdfColor.fromInt(0xFF1A202C);
   const grey = PdfColor.fromInt(0xFF4A5568);
-  pw.Widget label(String t) =>
-      pw.Text(_safe(t), style: pw.TextStyle(fontSize: 9, color: grey, fontWeight: pw.FontWeight.bold));
-  pw.Widget para(String t) => pw.Text(_safe(t), style: const pw.TextStyle(fontSize: 10.5, lineSpacing: 2));
+  const maroon = PdfColor.fromInt(0xFF7B1E3A);
+  const shade = PdfColor.fromInt(0xFFF1F3F6);
+  pw.Widget label(String t) => pw.Text(_safe(t), style: pw.TextStyle(fontSize: 9.5, color: grey, fontWeight: pw.FontWeight.bold));
+  pw.Widget para(String t) => pw.Text(_safe(t), style: const pw.TextStyle(fontSize: 10.5, lineSpacing: 2, color: ink));
+  pw.Widget heading(String t) => pw.Container(
+        margin: const pw.EdgeInsets.only(top: 12, bottom: 5),
+        padding: const pw.EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+        color: shade,
+        width: double.infinity,
+        child: pw.Text(_safe(t), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold, color: maroon)),
+      );
+  pw.Widget cell(String t, {bool bold = false}) => pw.Padding(
+        padding: const pw.EdgeInsets.symmetric(horizontal: 5, vertical: 4),
+        child: pw.Text(_safe(t), style: pw.TextStyle(fontSize: 10, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+      );
   final total = a.present.length + a.late.length + a.absent.length;
+  final issued = m.minutesIssued ?? DateTime.now();
+  final actions = [for (final it in mm.items) if (it.hasAction) it];
+  final venue = [
+    if (m.venue.isNotEmpty) m.venue,
+    if (m.isOnline) (m.mode == 'hybrid' ? 'In person and online' : 'Online'),
+  ].join(' / ');
 
   doc.addPage(pw.MultiPage(
     pageFormat: PdfPageFormat.a4,
-    margin: const pw.EdgeInsets.fromLTRB(48, 44, 48, 44),
-    footer: (ctx) => pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-      pw.Text('CoordiNet - Minutes of meeting', style: const pw.TextStyle(fontSize: 8, color: grey)),
-      pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),
+    margin: const pw.EdgeInsets.fromLTRB(40, 24, 40, 20),
+    header: (ctx) => pw.Column(children: [
+      if (header != null) pw.Image(header, width: 515) else pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
+          style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
+      pw.SizedBox(height: 4),
+      pw.Container(height: 1.6, color: maroon),
+      pw.SizedBox(height: 1.5),
+      pw.Container(height: 0.6, color: maroon),
+      pw.SizedBox(height: 10),
+    ]),
+    footer: (ctx) => pw.Column(children: [
+      pw.Container(height: 1.2, color: maroon),
+      pw.SizedBox(height: 4),
+      pw.Stack(alignment: pw.Alignment.center, children: [
+        if (footer != null) pw.Image(footer, height: 34),
+        pw.Align(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),
+        ),
+      ]),
     ]),
     build: (ctx) => [
-      pw.Text('MINUTES OF THE MEETING', style: pw.TextStyle(fontSize: 10, color: blue, fontWeight: pw.FontWeight.bold, letterSpacing: 1.5)),
+      pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+        pw.Text(_safe('Ref. No.: ${m.minutesRef.isEmpty ? '(not issued)' : m.minutesRef}'),
+            style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+        pw.Text(_dd.format(issued), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+      ]),
+      pw.SizedBox(height: 12),
+      pw.Center(
+        child: pw.Text('MINUTES OF THE MEETING',
+            style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, decoration: pw.TextDecoration.underline)),
+      ),
       pw.SizedBox(height: 4),
-      pw.Text(_safe(m.title), style: pw.TextStyle(fontSize: 18, fontWeight: pw.FontWeight.bold)),
+      pw.Center(child: pw.Text(_safe(m.title), style: const pw.TextStyle(fontSize: 11.5), textAlign: pw.TextAlign.center)),
       pw.SizedBox(height: 10),
       pw.Table(
-        columnWidths: const {0: pw.FixedColumnWidth(90), 1: pw.FlexColumnWidth()},
+        border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.6),
+        columnWidths: const {0: pw.FixedColumnWidth(120), 1: pw.FlexColumnWidth()},
         children: [
           for (final r in [
-            ('Date and time', _dt.format(m.start)),
-            if (m.venue.isNotEmpty) ('Venue', m.venue),
-            if (m.isOnline) ('Mode', m.mode == 'hybrid' ? 'In person and online' : 'Online'),
+            ('Meeting type', meetingType(m.type).label),
+            ('Date', DateFormat('dd.MM.yyyy (EEEE)').format(m.start)),
+            ('Time', '${_tm.format(m.start)} to ${_tm.format(m.end)}'),
+            if (venue.isNotEmpty) ('Venue', venue),
+            ('Chairperson', mm.chair.isEmpty ? '-' : mm.chair),
             if (m.hostName.isNotEmpty) ('Convened by', m.hostName),
-            if (mm.chair.isNotEmpty) ('Chairperson', mm.chair),
-            ('Attendance', '${a.present.length + a.late.length} of $total present (${a.late.length} late, ${a.absent.length} absent)'),
+            ('Attendance', '${a.present.length + a.late.length} of $total present  (${a.late.length} late, ${a.absent.length} absent)'),
           ])
             pw.TableRow(children: [
-              pw.Padding(padding: const pw.EdgeInsets.symmetric(vertical: 2), child: label(r.$1)),
-              pw.Padding(padding: const pw.EdgeInsets.symmetric(vertical: 2), child: para(r.$2)),
+              pw.Container(color: shade, child: cell(r.$1, bold: true)),
+              cell(r.$2),
             ]),
         ],
       ),
-      pw.Divider(color: PdfColors.grey400),
-      label('PRESENT (${a.present.length})'),
-      para(_names(a.present.map((e) => e.name))),
-      pw.SizedBox(height: 6),
-      label('LATE (${a.late.length})'),
-      para(_names(a.late.map((e) => e.name))),
-      pw.SizedBox(height: 6),
-      label('ABSENT (${a.absent.length})'),
-      para(_names(a.absent.map((f) => f.name))),
-      pw.Divider(color: PdfColors.grey400),
+      heading('Members present'),
+      para(_names([...a.present.map((e) => e.name), ...a.late.map((e) => '${e.name} (late)')])),
+      if (a.absent.isNotEmpty) ...[
+        pw.SizedBox(height: 4),
+        label('Absent (${a.absent.length})'),
+        para(_names(a.absent.map((f) => f.name))),
+      ],
+      heading('Agenda'),
+      for (var i = 0; i < mm.items.length; i++) para('${i + 1}. ${mm.items[i].title}'),
+      heading('Proceedings'),
       for (var i = 0; i < mm.items.length; i++)
         pw.Container(
-          margin: const pw.EdgeInsets.only(bottom: 10),
+          margin: const pw.EdgeInsets.only(bottom: 8),
           child: pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            pw.Text(_safe('${i + 1}. ${mm.items[i].title}'), style: pw.TextStyle(fontSize: 12, fontWeight: pw.FontWeight.bold, color: blue)),
-            pw.SizedBox(height: 3),
-            if (mm.items[i].discussion.isNotEmpty) ...[label('DISCUSSION'), para(mm.items[i].discussion), pw.SizedBox(height: 3)],
-            if (mm.items[i].decision.isNotEmpty) ...[label('DECISION'), para(mm.items[i].decision), pw.SizedBox(height: 3)],
-            if (mm.items[i].hasAction) ...[
-              label('ACTION'),
-              para('${mm.items[i].actionName}${mm.items[i].due == null ? '' : ' - by ${_d.format(mm.items[i].due!)}'}'),
-            ],
-            if (mm.items[i].discussion.isEmpty && mm.items[i].decision.isEmpty && !mm.items[i].hasAction) para('-'),
+            pw.Text(_safe('${i + 1}. ${mm.items[i].title}'), style: pw.TextStyle(fontSize: 11, fontWeight: pw.FontWeight.bold)),
+            pw.SizedBox(height: 2),
+            if (mm.items[i].discussion.isNotEmpty) pw.Padding(
+              padding: const pw.EdgeInsets.only(left: 12, bottom: 2),
+              child: pw.RichText(text: pw.TextSpan(children: [
+                pw.TextSpan(text: 'Discussion: ', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                pw.TextSpan(text: _safe(mm.items[i].discussion), style: const pw.TextStyle(fontSize: 10.5)),
+              ])),
+            ),
+            if (mm.items[i].decision.isNotEmpty) pw.Padding(
+              padding: const pw.EdgeInsets.only(left: 12, bottom: 2),
+              child: pw.RichText(text: pw.TextSpan(children: [
+                pw.TextSpan(text: 'Decision: ', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+                pw.TextSpan(text: _safe(mm.items[i].decision), style: const pw.TextStyle(fontSize: 10.5)),
+              ])),
+            ),
+            if (mm.items[i].discussion.isEmpty && mm.items[i].decision.isEmpty)
+              pw.Padding(padding: const pw.EdgeInsets.only(left: 12), child: para('-')),
           ]),
         ),
-      if (mm.otherMatters.isNotEmpty) ...[label('ANY OTHER MATTERS'), para(mm.otherMatters), pw.SizedBox(height: 10)],
-      pw.SizedBox(height: 36),
+      if (actions.isNotEmpty) ...[
+        heading('Action items'),
+        pw.Table(
+          border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.6),
+          columnWidths: const {0: pw.FixedColumnWidth(32), 1: pw.FlexColumnWidth(3), 2: pw.FlexColumnWidth(2), 3: pw.FixedColumnWidth(72)},
+          children: [
+            pw.TableRow(decoration: const pw.BoxDecoration(color: shade), children: [
+              cell('S.No', bold: true), cell('Action', bold: true), cell('Responsible', bold: true), cell('Due date', bold: true),
+            ]),
+            for (var i = 0; i < actions.length; i++)
+              pw.TableRow(children: [
+                cell('${i + 1}'),
+                cell(actions[i].decision.isNotEmpty ? actions[i].decision : actions[i].title),
+                cell(actions[i].actionName),
+                cell(actions[i].due == null ? '-' : _dd.format(actions[i].due!)),
+              ]),
+          ],
+        ),
+      ],
+      if (mm.otherMatters.isNotEmpty) ...[heading('Any other matters'), para(mm.otherMatters)],
+      pw.SizedBox(height: 44),
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
-        for (final who in ['Prepared by${mm.preparedBy.isEmpty ? '' : ': ${mm.preparedBy}'}', 'Chairperson${mm.chair.isEmpty ? '' : ': ${mm.chair}'}'])
-          pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.start, children: [
-            pw.Container(width: 180, height: 0.8, color: PdfColors.grey600),
+        for (final who in [
+          ('Prepared by', mm.preparedBy),
+          ('Chairperson', mm.chair),
+          ('Principal', ''),
+        ])
+          pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
+            pw.Container(width: 140, height: 0.8, color: PdfColors.grey700),
             pw.SizedBox(height: 4),
-            pw.Text(_safe(who), style: const pw.TextStyle(fontSize: 9, color: grey)),
+            pw.Text(_safe(who.$1), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+            if (who.$2.isNotEmpty) pw.Text(_safe(who.$2), style: const pw.TextStyle(fontSize: 9, color: grey)),
           ]),
       ]),
+      pw.SizedBox(height: 18),
+      pw.Text('Copy to: All members, File', style: const pw.TextStyle(fontSize: 9.5, color: grey)),
     ],
   ));
   return doc.save();
 }
 
-String _fileName(Meeting m) =>
-    'Minutes_${DateFormat('yyyy-MM-dd').format(m.start)}_${m.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf';
+String _fileName(Meeting m) => m.minutesRef.isNotEmpty
+    ? 'Minutes_${m.minutesRef.replaceAll('/', '-')}.pdf'
+    : 'Minutes_${DateFormat('yyyy-MM-dd').format(m.start)}_${m.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf';
 
 Future<void> shareMinutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
   final bytes = await minutesPdf(m, mm, a);
@@ -199,6 +298,7 @@ class MinutesScreen extends StatefulWidget {
 }
 
 class _MinutesScreenState extends State<MinutesScreen> {
+  late Meeting _meeting = widget.meeting; // refreshed after the reference number is issued
   late MeetingMinutes _mm = widget.meeting.minutesDoc ?? draftMinutes(widget.meeting);
   MinutesAttendance? _att;
   List<Faculty> _faculty = const [];
@@ -275,10 +375,19 @@ class _MinutesScreenState extends State<MinutesScreen> {
     setState(() => _busy = true);
     final mm = _collect();
     try {
-      await AppDb.instance.saveMinutes(widget.meeting.id!, mm, minutesText(widget.meeting, mm, a));
+      // First save gives the minutes their reference number (e.g. KIT/HOD-F/004).
+      final hadRef = _meeting.minutesRef.isNotEmpty;
+      if (!hadRef) {
+        await AppDb.instance.issueMinutesRef(_meeting.id!);
+        _meeting = await AppDb.instance.getMeeting(_meeting.id!);
+      }
+      await AppDb.instance.saveMinutes(_meeting.id!, mm, minutesText(_meeting, mm, a));
       _mm = mm;
-      if (mounted && !quiet) {
-        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Minutes saved. Everyone can see them on the meeting.')));
+      if (mounted && (!quiet || !hadRef)) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+            content: Text(hadRef
+                ? 'Minutes saved. Everyone invited can see them.'
+                : 'Minutes saved with reference number ${_meeting.minutesRef}.')));
       }
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));
@@ -388,7 +497,7 @@ class _MinutesScreenState extends State<MinutesScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final m = widget.meeting;
+    final m = _meeting;
     final a = _att;
     return Scaffold(
       appBar: colouredAppBar(
@@ -403,9 +512,9 @@ class _MinutesScreenState extends State<MinutesScreen> {
               await _save(quiet: true);
               final mm = _mm;
               if (v == 'pdf') {
-                await shareMinutesPdf(m, mm, a!);
+                await shareMinutesPdf(_meeting, mm, a!);
               } else {
-                await SharePlus.instance.share(ShareParams(text: minutesText(m, mm, a!), subject: 'Minutes - ${m.title}'));
+                await SharePlus.instance.share(ShareParams(text: minutesText(_meeting, mm, a!), subject: 'Minutes - ${_meeting.minutesRef.isEmpty ? _meeting.title : _meeting.minutesRef}'));
               }
             },
             itemBuilder: (_) => const [
@@ -419,6 +528,17 @@ class _MinutesScreenState extends State<MinutesScreen> {
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 80), children: [
         Text(m.title, style: Theme.of(context).textTheme.titleLarge),
         Text([_dt.format(m.start), if (m.venue.isNotEmpty) m.venue].join('  •  ')),
+        const SizedBox(height: 6),
+        Row(children: [
+          Icon(Icons.tag, size: 18, color: m.minutesRef.isEmpty ? Colors.grey : const Color(0xFF7B1E3A)),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(
+              m.minutesRef.isEmpty ? 'Reference number is given when you first save' : 'Ref. No.: ${m.minutesRef}',
+              style: TextStyle(fontWeight: FontWeight.w600, color: m.minutesRef.isEmpty ? Colors.grey : const Color(0xFF7B1E3A)),
+            ),
+          ),
+        ]),
         if (_fromAgenda)
           Container(
             margin: const EdgeInsets.only(top: 10),

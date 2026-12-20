@@ -40,3 +40,4 @@ flutter:
   assets:
     # The build copies google-services.json (from the repo root) into this folder.
     - assets/firebase/
+    - assets/letterhead/
