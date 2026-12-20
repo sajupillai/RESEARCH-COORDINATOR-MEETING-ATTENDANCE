@@ -265,11 +265,75 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
+/// Welcome banner whose gradient slowly drifts between indigo, teal and purple.
+class _AnimatedBanner extends StatefulWidget {
+  final Widget child;
+  const _AnimatedBanner({required this.child});
+
+  @override
+  State<_AnimatedBanner> createState() => _AnimatedBannerState();
+}
+
+class _AnimatedBannerState extends State<_AnimatedBanner> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 8))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => AnimatedBuilder(
+        animation: _c,
+        builder: (_, child) {
+          final t = Curves.easeInOut.transform(_c.value);
+          return Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: LinearGradient(
+                begin: Alignment(-1 + t, -1),
+                end: Alignment(1, 1 - t),
+                colors: [
+                  Color.lerp(const Color(0xFF283593), const Color(0xFF6A1B9A), t)!,
+                  Color.lerp(const Color(0xFF00897B), const Color(0xFF1E88E5), t)!,
+                ],
+              ),
+            ),
+            child: child,
+          );
+        },
+        child: widget.child,
+      );
+}
+
+/// The banner's hub icon, turning slowly.
+class _SpinningHub extends StatefulWidget {
+  const _SpinningHub();
+
+  @override
+  State<_SpinningHub> createState() => _SpinningHubState();
+}
+
+class _SpinningHubState extends State<_SpinningHub> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(seconds: 12))..repeat();
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      RotationTransition(turns: _c, child: const Icon(Icons.hub, size: 56, color: Colors.white70));
+}
+
 // Contact shown on the home page.
-const kContactName = 'Saju Pillai';
-const kContactRole = 'CoordiNet coordinator';
 const kContactEmail = 'sajube82@gmail.com';
 const kContactPhone = '9597594167';
+const kContactPhone2 = '9952325010';
 
 /// One feature on the home page: opens a tab in a portfolio.
 class _Feature {
@@ -441,13 +505,8 @@ class _PortfolioHome extends StatelessWidget {
       body: LayoutBuilder(builder: (context, box) {
         final cols = box.maxWidth > 1000 ? 3 : (box.maxWidth > 620 ? 2 : 1);
         return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
-          // Welcome banner
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(18),
-              gradient: const LinearGradient(colors: [Color(0xFF283593), Color(0xFF00897B)]),
-            ),
+          // Welcome banner (its colours drift slowly)
+          _AnimatedBanner(
             child: Row(children: [
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -466,19 +525,19 @@ class _PortfolioHome extends StatelessWidget {
                   ),
                 ]),
               ),
-              const Icon(Icons.hub, size: 56, color: Colors.white70),
+              const _SpinningHub(),
             ]),
           ),
           const SizedBox(height: 14),
-          portfolio('rnd', 'Research & Development', 'R&D meetings, funding calls, projects & grants, publications & patents',
-              [Icons.science, Icons.menu_book, Icons.campaign], const [Color(0xFF3949AB), Color(0xFF8E24AA)]),
+          FadeSlideIn(delay: const Duration(milliseconds: 80), child: portfolio('rnd', 'Research & Development', 'R&D meetings, funding calls, projects & grants, publications & patents',
+              [Icons.science, Icons.menu_book, Icons.campaign], const [Color(0xFF3949AB), Color(0xFF8E24AA)])),
           const SizedBox(height: 6),
-          portfolio(
+          FadeSlideIn(delay: const Duration(milliseconds: 160), child: portfolio(
               'meet',
               'Meetings',
               'Department, principal and management meetings, attendance and minutes',
               [Icons.groups, Icons.qr_code_scanner, Icons.description],
-              const [Color(0xFF00897B), Color(0xFF43A047)]),
+              const [Color(0xFF00897B), Color(0xFF43A047)])),
           Padding(
             padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
             child: Text('What you can do', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
@@ -490,7 +549,10 @@ class _PortfolioHome extends StatelessWidget {
             mainAxisSpacing: 4,
             crossAxisSpacing: 4,
             childAspectRatio: cols == 1 ? 4.6 : 3.4,
-            children: [for (final f in features) featureTile(f)],
+            children: [
+              for (var i = 0; i < features.length; i++)
+                FadeSlideIn(delay: Duration(milliseconds: 250 + 60 * i), child: featureTile(features[i])),
+            ],
           ),
           if (user.isAdmin) ...[
             Padding(
@@ -519,17 +581,37 @@ class _PortfolioHome extends StatelessWidget {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      const Text(kContactName, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
-                      Text(kContactRole, style: TextStyle(color: cs.onSurfaceVariant)),
-                      const SizedBox(height: 4),
-                      const SelectableText('$kContactEmail\n+91 $kContactPhone'),
+                      const Text('CoordiNet help desk', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      Text('Questions, access or roles: write or call', style: TextStyle(color: cs.onSurfaceVariant)),
                     ]),
                   ),
                 ]),
-                const SizedBox(height: 12),
+                const SizedBox(height: 8),
+                ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.email, color: Color(0xFFD93025)),
+                  title: const SelectableText(kContactEmail),
+                  onTap: () => launchUrl(Uri.parse('mailto:$kContactEmail?subject=CoordiNet'), mode: LaunchMode.externalApplication),
+                ),
+                for (final ph in [kContactPhone, kContactPhone2])
+                  ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.call, color: Color(0xFF1E88E5)),
+                    title: SelectableText('+91 $ph'),
+                    trailing: IconButton(
+                      tooltip: 'WhatsApp',
+                      icon: const Icon(Icons.chat, color: Color(0xFF25D366)),
+                      onPressed: () => launchUrl(Uri.parse('https://wa.me/91$ph'), mode: LaunchMode.externalApplication),
+                    ),
+                    onTap: () => launchUrl(Uri.parse('tel:+91$ph'), mode: LaunchMode.externalApplication),
+                  ),
+                const SizedBox(height: 4),
                 Wrap(spacing: 8, runSpacing: 8, children: [
                   contactButton(Icons.email, 'Email', const Color(0xFFD93025), 'mailto:$kContactEmail?subject=CoordiNet'),
                   contactButton(Icons.call, 'Call', const Color(0xFF1E88E5), 'tel:+91$kContactPhone'),
+                  contactButton(Icons.call, 'Call 2', const Color(0xFF1E88E5), 'tel:+91$kContactPhone2'),
                   contactButton(Icons.chat, 'WhatsApp', const Color(0xFF25D366), 'https://wa.me/91$kContactPhone'),
                 ]),
               ]),

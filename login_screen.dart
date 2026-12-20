@@ -80,7 +80,13 @@ class _LoginScreenState extends State<LoginScreen> {
               child: Form(
                 key: _key,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  Icon(Icons.how_to_reg, size: 64, color: scheme.primary),
+                  TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0.4, end: 1),
+                    duration: const Duration(milliseconds: 900),
+                    curve: Curves.elasticOut,
+                    builder: (_, v, child) => Transform.scale(scale: v, child: Opacity(opacity: v.clamp(0, 1).toDouble(), child: child)),
+                    child: Icon(Icons.how_to_reg, size: 64, color: scheme.primary),
+                  ),
                   const SizedBox(height: 8),
                   Text('CoordiNet',
                       textAlign: TextAlign.center, style: Theme.of(context).textTheme.headlineSmall),

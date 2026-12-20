@@ -188,7 +188,9 @@ class MeetingsTabState extends State<MeetingsTab> {
                             mine ? 'You host • ${m.invitees.length} invited' : 'Host: ${m.hostName.isEmpty ? '—' : m.hostName}',
                           ].where((x) => x.isNotEmpty).join('\n')),
                           isThreeLine: true,
-                          trailing: live ? const Chip(label: Text('Live'), visualDensity: VisualDensity.compact) : const Icon(Icons.chevron_right),
+                          trailing: live
+                              ? const Pulse(child: Chip(label: Text('Live'), visualDensity: VisualDensity.compact, backgroundColor: Color(0xFFC8E6C9)))
+                              : const Icon(Icons.chevron_right),
                           onTap: () => Navigator.push(context,
                               MaterialPageRoute(builder: (_) => MeetingDetailScreen(meetingId: m.id!))),
                         );

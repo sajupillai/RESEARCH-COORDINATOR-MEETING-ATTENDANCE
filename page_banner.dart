@@ -57,7 +57,9 @@ class PageBanner extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = colors.first;
-    return Container(
+    return FadeSlideIn(
+      dy: 0.08,
+      child: Container(
       margin: margin,
       padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
       decoration: BoxDecoration(
@@ -95,7 +97,7 @@ class PageBanner extends StatelessWidget {
                   border: Border.all(color: c.withValues(alpha: 0.2)),
                 ),
                 child: Row(mainAxisSize: MainAxisSize.min, children: [
-                  Text(f.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c)),
+                  CountUpText(f.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c)),
                   const SizedBox(width: 6),
                   Text(f.$2, style: const TextStyle(fontSize: 12)),
                 ]),
@@ -103,6 +105,7 @@ class PageBanner extends StatelessWidget {
           ]),
         ],
       ]),
+      ),
     );
   }
 }
@@ -112,3 +115,94 @@ Widget colouredIcon(IconData icon, Color color, {double size = 20}) => CircleAva
       backgroundColor: color.withValues(alpha: 0.15),
       child: Icon(icon, color: color, size: size),
     );
+
+
+// ---------------------------------------------------------------- Animations
+
+/// Fades and slides a widget in, after [delay] (used for staggered lists).
+class FadeSlideIn extends StatefulWidget {
+  final Widget child;
+  final Duration delay;
+  final double dy; // start offset as a fraction of height
+  const FadeSlideIn({super.key, required this.child, this.delay = Duration.zero, this.dy = 0.15});
+
+  @override
+  State<FadeSlideIn> createState() => _FadeSlideInState();
+}
+
+class _FadeSlideInState extends State<FadeSlideIn> with SingleTickerProviderStateMixin {
+  late final AnimationController _c = AnimationController(vsync: this, duration: const Duration(milliseconds: 520));
+  late final Animation<double> _a = CurvedAnimation(parent: _c, curve: Curves.easeOutCubic);
+
+  @override
+  void initState() {
+    super.initState();
+    Future.delayed(widget.delay, () {
+      if (mounted) _c.forward();
+    });
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FadeTransition(
+        opacity: _a,
+        child: SlideTransition(
+          position: Tween(begin: Offset(0, widget.dy), end: Offset.zero).animate(_a),
+          child: widget.child,
+        ),
+      );
+}
+
+/// A gently pulsing widget (e.g. the "Live" badge of a meeting).
+class Pulse extends StatefulWidget {
+  final Widget child;
+  const Pulse({super.key, required this.child});
+
+  @override
+  State<Pulse> createState() => _PulseState();
+}
+
+class _PulseState extends State<Pulse> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => ScaleTransition(
+        scale: Tween(begin: 0.92, end: 1.08).animate(CurvedAnimation(parent: _c, curve: Curves.easeInOut)),
+        child: widget.child,
+      );
+}
+
+/// Shows a figure such as "12", "85%", "₹25.5 L" counting up from zero.
+class CountUpText extends StatelessWidget {
+  final String value;
+  final TextStyle? style;
+  const CountUpText(this.value, {super.key, this.style});
+
+  @override
+  Widget build(BuildContext context) {
+    final m = RegExp(r'^(\D*?)(\d[\d,]*(?:\.\d+)?)(.*)$').firstMatch(value);
+    if (m == null) return Text(value, style: style);
+    final numText = m.group(2)!;
+    final target = double.tryParse(numText.replaceAll(',', ''));
+    if (target == null) return Text(value, style: style);
+    final decimals = numText.contains('.') ? numText.split('.').last.length : 0;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: target),
+      duration: const Duration(milliseconds: 900),
+      curve: Curves.easeOutCubic,
+      builder: (_, v, __) => Text('${m.group(1)}${v.toStringAsFixed(decimals)}${m.group(3)}', style: style),
+    );
+  }
+}
