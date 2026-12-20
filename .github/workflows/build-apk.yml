@@ -178,9 +178,9 @@ jobs:
 
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build apk --release --build-number=${{ github.run_number }}
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
       # App bundle for Google Play upload.
-      - run: flutter build appbundle --release --build-number=${{ github.run_number }}
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
 
       - name: Check the Firebase file is inside the APK
         run: |
@@ -219,7 +219,7 @@ jobs:
       # Web version for laptops: https://<owner>.github.io/<repo>/
       - name: Build web app
         run: |
-          flutter build web --release --base-href "/${{ github.event.repository.name }}/"
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=BUILD=${{ github.run_number }}
           # Privacy policy for the Play Store listing: https://<owner>.github.io/<repo>/privacy.html
           cp privacy.html build/web/privacy.html
           # Install page with a clean link: https://<owner>.github.io/<repo>/install/

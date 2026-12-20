@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../app_lock.dart';
 import '../session.dart';
@@ -27,6 +28,23 @@ class AccountButton extends StatelessWidget {
   }
 
   Future<void> _toggleLock(BuildContext context) async {
+    if (kIsWeb) {
+      // The website cannot use the fingerprint: point to the Android app.
+      final go = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Fingerprint lock needs the Android app'),
+          content: const Text('You are using the web version of CoordiNet. On an Android phone, '
+              'install the app with the “Download app” button, then turn on Fingerprint lock from this menu.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Get the Android app')),
+          ],
+        ),
+      );
+      if (go == true) await launchUrl(Uri.parse(kInstallLink), mode: LaunchMode.externalApplication);
+      return;
+    }
     final u = Session.instance.current!;
     final messenger = ScaffoldMessenger.of(context);
     final on = await AppLock.instance.isOn(u.uid);
@@ -81,7 +99,8 @@ class AccountButton extends StatelessWidget {
             title: Text(u?.name ?? ''),
             subtitle: Text('${u?.email ?? ''}\n'
                 '${u?.roleLabel ?? ''}'
-                '${(u?.facultyCode.isNotEmpty ?? false) ? '  •  ${u!.facultyCode}' : ''}'),
+                '${(u?.facultyCode.isNotEmpty ?? false) ? '  •  ${u!.facultyCode}' : ''}\n'
+                '${kIsWeb ? 'Web version' : 'Android app'}${kBuild.isEmpty ? '' : ' • build $kBuild'}'),
           ),
         ),
         const PopupMenuDivider(),
@@ -90,9 +109,8 @@ class AccountButton extends StatelessWidget {
               value: 'history', child: ListTile(leading: Icon(Icons.history), title: Text('My attendance'))),
         const PopupMenuItem(
             value: 'profile', child: ListTile(leading: Icon(Icons.edit), title: Text('Edit my details'))),
-        if (!kIsWeb)
-          const PopupMenuItem(
-              value: 'lock', child: ListTile(leading: Icon(Icons.fingerprint), title: Text('Fingerprint lock on/off'))),
+        const PopupMenuItem(
+            value: 'lock', child: ListTile(leading: Icon(Icons.fingerprint), title: Text('Fingerprint lock on/off'))),
         PopupMenuItem(
           value: 'reminders',
           child: ListTile(
@@ -299,6 +317,8 @@ class _UsersScreenState extends State<UsersScreen> {
 
 const kApkLink = 'https://github.com/sajupillai/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/releases/latest/download/CoordiNet.apk';
 const kWebLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/';
+/// Build number, set by the automatic build (--dart-define=BUILD=N).
+const kBuild = String.fromEnvironment('BUILD');
 const kInstallLink = 'https://sajupillai.github.io/RESEARCH-COORDINATOR-MEETING-ATTENDANCE/install/';
 
 /// Sends the install links through WhatsApp, email, SMS...
