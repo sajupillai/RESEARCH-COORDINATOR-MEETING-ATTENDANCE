@@ -9,6 +9,7 @@ import '../session.dart';
 import 'account_screen.dart';
 import 'funding_import.dart';
 import 'notifications_screen.dart';
+import 'page_banner.dart';
 
 /// Funding calls with deadlines. Coordinators add them; everyone sees them,
 /// can mark "I'm applying", and gets deadline reminders.
@@ -30,8 +31,9 @@ class _FundingTabState extends State<FundingTab> {
   Widget build(BuildContext context) {
     final uid = Session.instance.current?.uid ?? '';
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Funding calls'),
+      appBar: colouredAppBar(
+        title: 'Funding calls',
+        colors: PageColors.funding,
         actions: [
           if (_canEdit)
             PopupMenuButton<String>(
@@ -82,7 +84,19 @@ class _FundingTabState extends State<FundingTab> {
           };
           final shown = base.where(match).toList();
 
+          final soon = upcoming.where((c) => (c.daysLeft ?? 99) <= 7).length;
           return Column(children: [
+            PageBanner(
+              icon: Icons.campaign,
+              colors: PageColors.funding,
+              text: 'Research grant calls from ANRF, DST, AICTE and others. Mark "I\'m applying" to get deadline reminders.',
+              figures: [
+                ('${upcoming.length}', 'open with deadline'),
+                ('$soon', 'closing in 7 days'),
+                ('${always.length}', 'always open'),
+                ('${applying.length}', 'I\'m applying'),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: TextField(

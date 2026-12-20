@@ -19,6 +19,7 @@ import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/page_banner.dart';
 import 'screens/reports_tab.dart';
 import 'screens/rnd_screens.dart';
 import 'session.dart';
@@ -245,6 +246,7 @@ class _HomeScreenState extends State<HomeScreen> {
         body: IndexedStack(index: index, children: [for (final t in tabs) t.$1]),
         bottomNavigationBar: NavigationBar(
           selectedIndex: index,
+          indicatorColor: (_portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings).first.withValues(alpha: 0.22),
           onDestinationSelected: (i) {
             if (i == 0) {
               setState(() => _portfolio = null);

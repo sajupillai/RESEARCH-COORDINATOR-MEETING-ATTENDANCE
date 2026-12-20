@@ -6,6 +6,7 @@ import '../session.dart';
 import 'funding_tab.dart';
 import 'history_screen.dart';
 import 'meeting_detail_screen.dart';
+import 'page_banner.dart';
 
 /// 🔔 in the app bar, with a red count of new notifications.
 class NotificationBell extends StatelessWidget {
@@ -73,7 +74,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Notifications')),
+      appBar: colouredAppBar(title: 'Notifications', colors: PageColors.notices),
       body: ValueListenableBuilder<List<Notice>>(
         valueListenable: NoticeCenter.instance.notices,
         builder: (context, list, _) {
@@ -94,9 +95,21 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
             onRefresh: NoticeCenter.instance.refresh,
             child: ListView.separated(
               physics: const AlwaysScrollableScrollPhysics(),
-              itemCount: list.length,
-              separatorBuilder: (_, __) => const Divider(height: 1),
-              itemBuilder: (_, i) {
+              itemCount: list.length + 1,
+              separatorBuilder: (_, i) => i == 0 ? const SizedBox(height: 6) : const Divider(height: 1),
+              itemBuilder: (_, index) {
+                if (index == 0) {
+                  return PageBanner(
+                    icon: Icons.notifications_active,
+                    colors: PageColors.notices,
+                    text: 'Meetings, minutes, actions for you, absences and funding deadlines, newest first.',
+                    figures: [
+                      ('${list.where((n) => n.time.millisecondsSinceEpoch > _seenBefore).length}', 'new'),
+                      ('${list.length}', 'in total'),
+                    ],
+                  );
+                }
+                final i = index - 1;
                 final n = list[i];
                 final (icon, color) = _look(n.kind);
                 final isNew = n.time.millisecondsSinceEpoch > _seenBefore;

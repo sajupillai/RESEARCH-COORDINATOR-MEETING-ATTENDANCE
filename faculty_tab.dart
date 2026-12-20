@@ -8,6 +8,7 @@ import 'notifications_screen.dart';
 import 'dept_filter.dart';
 import 'photo_widgets.dart';
 import 'history_screen.dart';
+import 'page_banner.dart';
 
 class FacultyTab extends StatefulWidget {
   const FacultyTab({super.key});
@@ -96,8 +97,9 @@ class FacultyTabState extends State<FacultyTab> {
         if (!depts.contains(_dept)) _dept = 'All';
         final list = all.where((f) => f.matches(_search) && inDept(f.department, _dept)).toList();
         return Scaffold(
-          appBar: AppBar(
-            title: Text('Faculty (${all.length})'),
+          appBar: colouredAppBar(
+            title: 'Faculty (${all.length})',
+            colors: PageColors.faculty,
             actions: [
               PopupMenuButton<String>(
                 onSelected: (v) => v == 'import' ? _import() : _export(),
@@ -117,6 +119,16 @@ class FacultyTabState extends State<FacultyTab> {
             child: const Icon(Icons.person_add),
           ),
           body: Column(children: [
+            PageBanner(
+              icon: Icons.badge,
+              colors: PageColors.faculty,
+              text: 'The faculty list used for ID-card scanning and invitations. Add, edit or import faculty, and set photos.',
+              figures: [
+                ('${all.length}', 'faculty'),
+                ('${depts.where((d) => d != 'All').length}', 'departments'),
+                ('${all.where((f) => f.phone.isNotEmpty).length}', 'with phone'),
+              ],
+            ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
               child: TextField(

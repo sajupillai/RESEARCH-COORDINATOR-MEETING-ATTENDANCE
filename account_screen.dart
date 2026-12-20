@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../app_lock.dart';
 import '../session.dart';
 import 'history_screen.dart';
+import 'page_banner.dart';
 
 /// Profile icon in every app bar: shows who is logged in, My attendance,
 /// App users (coordinators only) and Log out.
@@ -221,7 +222,7 @@ class _UsersScreenState extends State<UsersScreen> {
   Widget build(BuildContext context) {
     final me = Session.instance.current;
     return Scaffold(
-      appBar: AppBar(title: const Text('App users & roles')),
+      appBar: colouredAppBar(title: 'App users & roles', colors: PageColors.users),
       body: StreamBuilder<List<AppUser>>(
         stream: Session.instance.allUsers(),
         builder: (context, snap) {
@@ -243,11 +244,17 @@ class _UsersScreenState extends State<UsersScreen> {
                 u
           ];
           return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
-            const Padding(
-              padding: EdgeInsets.fromLTRB(16, 12, 16, 4),
-              child: Text('Management sees every meeting and hosts meetings for all faculty or HODs. '
-                  'Principal hosts meetings for HODs. HOD hosts meetings for their department. '
-                  'Faculty see only meetings they are invited to. Only the host can edit a meeting.'),
+            PageBanner(
+              icon: Icons.manage_accounts,
+              colors: PageColors.users,
+              text: 'Set each person\'s role. Management sees every meeting; Principal hosts meetings for HODs; '
+                  'HOD hosts meetings for their department; Faculty see only their own data.',
+              figures: [
+                ('${users.length}', 'users'),
+                ('${users.where((u) => u.role == 'hod').length}', 'HODs'),
+                ('${users.where((u) => u.role == 'faculty').length}', 'faculty'),
+                if (codeCount.values.any((n) => n > 1)) ('${codeCount.values.where((n) => n > 1).length}', '⚠ duplicate codes'),
+              ],
             ),
             Padding(
               padding: const EdgeInsets.symmetric(horizontal: 16),

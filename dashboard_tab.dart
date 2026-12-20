@@ -7,6 +7,7 @@ import 'history_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'notifications_screen.dart';
 import 'photo_widgets.dart';
+import 'page_banner.dart';
 
 /// Interactive dashboard. Choose a period and department; tap any card, bar
 /// or name to see the details behind it.
@@ -49,8 +50,9 @@ class DashboardTabState extends State<DashboardTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Dashboard'),
+      appBar: colouredAppBar(
+        title: 'Dashboard',
+        colors: PageColors.dashboard,
         actions: [
           IconButton(onPressed: reload, icon: const Icon(Icons.refresh), tooltip: 'Refresh'),
           const NotificationBell(),
@@ -128,6 +130,13 @@ class DashboardTabState extends State<DashboardTab> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 32),
       children: [
+        const PageBanner(
+          margin: EdgeInsets.zero,
+          icon: Icons.insights,
+          colors: PageColors.dashboard,
+          text: 'Attendance at a glance. Choose a period and department; tap any card, month or department to see the people behind it.',
+        ),
+        const SizedBox(height: 8),
         // Period
         SegmentedButton<int>(
           segments: const [

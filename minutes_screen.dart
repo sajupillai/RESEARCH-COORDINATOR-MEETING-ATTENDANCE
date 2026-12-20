@@ -8,6 +8,7 @@ import 'package:share_plus/share_plus.dart';
 
 import '../db.dart';
 import '../session.dart';
+import 'page_banner.dart';
 
 final _dt = DateFormat('EEEE, d MMMM yyyy, h:mm a');
 final _d = DateFormat('d MMM yyyy');
@@ -390,8 +391,9 @@ class _MinutesScreenState extends State<MinutesScreen> {
     final m = widget.meeting;
     final a = _att;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Minutes of meeting'),
+      appBar: colouredAppBar(
+        title: 'Minutes of meeting',
+        colors: const [Color(0xFF5D4037), Color(0xFF8D6E63)],
         actions: [
           PopupMenuButton<String>(
             tooltip: 'Share',
@@ -411,7 +413,7 @@ class _MinutesScreenState extends State<MinutesScreen> {
               PopupMenuItem(value: 'text', child: ListTile(leading: Icon(Icons.chat), title: Text('Share as text (WhatsApp)'))),
             ],
           ),
-          TextButton(onPressed: (a == null || _busy) ? null : _save, child: const Text('Save')),
+          TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: (a == null || _busy) ? null : _save, child: const Text('Save')),
         ],
       ),
       body: ListView(padding: const EdgeInsets.fromLTRB(16, 12, 16, 80), children: [

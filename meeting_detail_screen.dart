@@ -13,6 +13,7 @@ import 'meetings_tab.dart';
 import 'minutes_screen.dart';
 import 'photo_widgets.dart';
 import 'scan_screen.dart';
+import 'page_banner.dart';
 
 class MeetingDetailScreen extends StatefulWidget {
   final String meetingId;
@@ -269,8 +270,9 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
     final timeFmt = DateFormat('h:mm a');
 
     return Scaffold(
-      appBar: AppBar(
-        title: Text(m.title),
+      appBar: colouredAppBar(
+        title: m.title,
+        colors: m.portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings,
         actions: [
           IconButton(onPressed: _export, icon: const Icon(Icons.share), tooltip: 'Export CSV'),
           if (_canEdit)
@@ -399,7 +401,7 @@ class _MyStatusView extends StatelessWidget {
     final me = Session.instance.current!;
     final timeFmt = DateFormat('h:mm a');
     return Scaffold(
-      appBar: AppBar(title: Text(m.title)),
+      appBar: colouredAppBar(title: m.title, colors: m.portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings),
       body: ListView(padding: const EdgeInsets.only(bottom: 48), children: [
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),

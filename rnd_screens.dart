@@ -14,6 +14,7 @@ import '../rnd.dart';
 import '../session.dart';
 import 'account_screen.dart';
 import 'notifications_screen.dart';
+import 'page_banner.dart';
 
 final _d = DateFormat('MMM yyyy');
 final _lakh = NumberFormat('#,##0.##');
@@ -42,24 +43,6 @@ Widget _chips(List<String> options, String selected, ValueChanged<String> onPick
           Padding(
             padding: const EdgeInsets.only(right: 6),
             child: ChoiceChip(label: Text(o), selected: o == selected, onSelected: (_) => onPick(o)),
-          ),
-      ]),
-    );
-
-Widget _summary(BuildContext context, List<(String, String)> items) => Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
-      child: Wrap(spacing: 8, runSpacing: 8, children: [
-        for (final it in items)
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-            decoration: BoxDecoration(
-              color: Theme.of(context).colorScheme.primaryContainer.withValues(alpha: 0.5),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(it.$1, style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
-              Text(it.$2, style: const TextStyle(fontSize: 12)),
-            ]),
           ),
       ]),
     );
@@ -358,8 +341,9 @@ class _ProjectsTabState extends State<ProjectsTab> {
         final sanctioned = list.where((p) => p.status == 'Sanctioned' || p.status == 'Ongoing' || p.status == 'Completed');
         final amount = sanctioned.fold<double>(0, (a, p) => a + p.amountLakh);
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Projects & grants'),
+          appBar: colouredAppBar(
+            title: 'Projects & grants',
+            colors: PageColors.projects,
             actions: [
               IconButton(onPressed: list.isEmpty ? null : () => _export(list), icon: const Icon(Icons.share), tooltip: 'Export CSV'),
               const NotificationBell(),
@@ -377,15 +361,17 @@ class _ProjectsTabState extends State<ProjectsTab> {
               : !snap.hasData
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                        child: Text(_scopeLine(), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      PageBanner(
+                        icon: Icons.account_balance,
+                        colors: PageColors.projects,
+                        text: 'Research proposals and sanctioned projects, with proof of submission and utilisation certificates. ${_scopeLine()}.',
+                        figures: [
+                          ('${list.length}', 'projects'),
+                          ('${list.where((p) => p.status == 'Submitted').length}', 'submitted'),
+                          ('${sanctioned.length}', 'sanctioned'),
+                          ('₹${_lakh.format(amount)} L', 'sanctioned amount'),
+                        ],
                       ),
-                      _summary(context, [
-                        ('${list.length}', 'projects'),
-                        ('${sanctioned.length}', 'sanctioned'),
-                        ('₹${_lakh.format(amount)} L', 'sanctioned amount'),
-                      ]),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: TextField(
@@ -403,7 +389,7 @@ class _ProjectsTabState extends State<ProjectsTab> {
                         ),
                       for (final p in list)
                         ListTile(
-                          leading: CircleAvatar(child: Icon(_statusIcon(p.status))),
+                          leading: colouredIcon(_statusIcon(p.status), _statusColor(p.status)),
                           title: Text(p.title),
                           subtitle: Text([
                             [p.agency, if (p.scheme.isNotEmpty) p.scheme].where((x) => x.isNotEmpty).join(' • '),
@@ -423,6 +409,14 @@ class _ProjectsTabState extends State<ProjectsTab> {
       },
     );
   }
+
+  Color _statusColor(String s) => switch (s) {
+        'Sanctioned' => const Color(0xFF2E7D32),
+        'Ongoing' => const Color(0xFF1565C0),
+        'Completed' => const Color(0xFF6A1B9A),
+        'Not sanctioned' => const Color(0xFFC62828),
+        _ => const Color(0xFFEF6C00),
+      };
 
   IconData _statusIcon(String s) => switch (s) {
         'Sanctioned' => Icons.verified,
@@ -521,11 +515,12 @@ class _ProjectFormState extends State<_ProjectForm> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.existing == null ? 'Add project' : 'Edit project'),
+      appBar: colouredAppBar(
+        title: widget.existing == null ? 'Add project' : 'Edit project',
+        colors: PageColors.projects,
         actions: [
           if (widget.existing != null) IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline)),
-          TextButton(onPressed: _save, child: const Text('Save')),
+          TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: _save, child: const Text('Save')),
         ],
       ),
       body: Form(
@@ -681,8 +676,9 @@ class _PublicationsTabState extends State<PublicationsTab> {
         final patents = list.where((p) => p.isPatent).length;
         final ifSum = list.fold<double>(0, (a, p) => a + (p.impactFactor ?? 0));
         return Scaffold(
-          appBar: AppBar(
-            title: const Text('Publications & patents'),
+          appBar: colouredAppBar(
+            title: 'Publications & patents',
+            colors: PageColors.publications,
             actions: [
               IconButton(onPressed: list.isEmpty ? null : () => _export(list), icon: const Icon(Icons.share), tooltip: 'Export CSV'),
               const NotificationBell(),
@@ -700,17 +696,18 @@ class _PublicationsTabState extends State<PublicationsTab> {
               : !snap.hasData
                   ? const Center(child: CircularProgressIndicator())
                   : ListView(padding: const EdgeInsets.only(bottom: 96), children: [
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                        child: Text(_scopeLine(), style: const TextStyle(fontSize: 12, color: Colors.grey)),
+                      PageBanner(
+                        icon: Icons.menu_book,
+                        colors: PageColors.publications,
+                        text: 'Journal and conference papers, books and patents, with impact factor and front-page proof. ${_scopeLine()}.',
+                        figures: [
+                          ('${list.length}', 'total'),
+                          ('$journals', 'journal papers'),
+                          ('$indexed', 'indexed'),
+                          ('$patents', 'patents'),
+                          if (ifSum > 0) (ifSum.toStringAsFixed(2), 'total impact factor'),
+                        ],
                       ),
-                      _summary(context, [
-                        ('${list.length}', 'total'),
-                        ('$journals', 'journal papers'),
-                        ('$indexed', 'indexed (Scopus/WoS/SCI/UGC)'),
-                        ('$patents', 'patents'),
-                        if (ifSum > 0) (ifSum.toStringAsFixed(2), 'total impact factor'),
-                      ]),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: TextField(
@@ -729,7 +726,9 @@ class _PublicationsTabState extends State<PublicationsTab> {
                         ),
                       for (final p in list)
                         ListTile(
-                          leading: CircleAvatar(child: Icon(p.isPatent ? Icons.lightbulb_outline : Icons.article_outlined)),
+                          leading: colouredIcon(
+                              p.isPatent ? Icons.lightbulb_outline : (p.type == 'Journal paper' ? Icons.article_outlined : Icons.co_present_outlined),
+                              p.isPatent ? const Color(0xFFF9A825) : (p.type == 'Journal paper' ? const Color(0xFF0277BD) : const Color(0xFF00838F))),
                           title: Text(p.title),
                           subtitle: Text([
                             [
@@ -846,11 +845,12 @@ class _PubFormState extends State<_PubForm> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.existing == null ? 'Add publication / patent' : 'Edit'),
+      appBar: colouredAppBar(
+        title: widget.existing == null ? 'Add publication / patent' : 'Edit',
+        colors: PageColors.publications,
         actions: [
           if (widget.existing != null) IconButton(onPressed: _delete, icon: const Icon(Icons.delete_outline)),
-          TextButton(onPressed: _save, child: const Text('Save')),
+          TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: _save, child: const Text('Save')),
         ],
       ),
       body: Form(

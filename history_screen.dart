@@ -7,6 +7,7 @@ import '../qr_parser.dart';
 import '../session.dart';
 import 'meeting_detail_screen.dart';
 import 'photo_widgets.dart';
+import 'page_banner.dart';
 
 /// Attendance history of one faculty member: every meeting with
 /// Present / Late / Absent, plus totals and attendance %.
@@ -96,9 +97,10 @@ class HistoryScreenState extends State<HistoryScreen> {
     final rows = _rows;
     final title = widget.asTab ? 'My attendance' : (_faculty?.name ?? widget.facultyCode);
     return Scaffold(
-      appBar: AppBar(
+      appBar: colouredAppBar(
+        title: title,
+        colors: PageColors.history,
         automaticallyImplyLeading: !widget.asTab,
-        title: Text(title),
         actions: [
           if (rows != null && rows.isNotEmpty)
             IconButton(onPressed: () => _export(rows), icon: const Icon(Icons.share), tooltip: 'Export CSV'),
@@ -129,6 +131,19 @@ class HistoryScreenState extends State<HistoryScreen> {
       physics: const AlwaysScrollableScrollPhysics(),
       padding: const EdgeInsets.only(bottom: 32),
       children: [
+        PageBanner(
+          icon: Icons.history,
+          colors: PageColors.history,
+          text: widget.asTab
+              ? 'Every meeting you were invited to, and whether you were present, late or absent.'
+              : 'Every meeting this person was invited to, with their status.',
+          figures: [
+            ('${pct.toStringAsFixed(0)}%', 'attendance'),
+            ('$present', 'present'),
+            ('$late', 'late'),
+            ('$absent', 'absent'),
+          ],
+        ),
         ListTile(
           leading: GestureDetector(
             onTap: _canSetPhoto ? () => _changePhoto(context) : null,

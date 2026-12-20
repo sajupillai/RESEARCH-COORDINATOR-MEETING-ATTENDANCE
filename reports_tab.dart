@@ -6,6 +6,7 @@ import 'account_screen.dart';
 import 'notifications_screen.dart';
 import 'dept_filter.dart';
 import 'history_screen.dart';
+import 'page_banner.dart';
 
 /// Attendance percentage of every faculty member across all meetings.
 class ReportsTab extends StatefulWidget {
@@ -79,8 +80,9 @@ class ReportsTabState extends State<ReportsTab> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(
-        title: Text('Reports • ${_rows.length} people'),
+      appBar: colouredAppBar(
+        title: 'Reports • ${_rows.length} people',
+        colors: PageColors.reports,
         actions: [
           IconButton(
             tooltip: _lowFirst ? 'Sort by name' : 'Lowest attendance first',
@@ -103,6 +105,16 @@ class ReportsTabState extends State<ReportsTab> {
           : _rows.isEmpty
           ? const Center(child: Text('Add faculty and hold meetings to see reports.'))
           : Column(children: [
+              PageBanner(
+                icon: Icons.bar_chart,
+                colors: PageColors.reports,
+                text: 'Attendance % for each person, counted only over meetings they were invited to. Green 75% and above, orange 50–74%, red below 50%.',
+                figures: [
+                  ('${_shown.length}', 'people'),
+                  (_shown.isEmpty ? '–' : '${(_shown.fold<double>(0, (a, r) => a + r.percent) / _shown.length).toStringAsFixed(0)}%', 'average'),
+                  ('${_shown.where((r) => r.percent < 75).length}', 'below 75%'),
+                ],
+              ),
               DeptFilter(
                 departments: departmentsOf(_rows.map((r) => r.faculty)),
                 selected: _dept,

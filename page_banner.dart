@@ -1,0 +1,114 @@
+import 'package:flutter/material.dart';
+
+/// Colours for each page, so every screen is easy to recognise.
+class PageColors {
+  static const meetings = [Color(0xFF00897B), Color(0xFF43A047)];
+  static const rndMeetings = [Color(0xFF283593), Color(0xFF5C6BC0)];
+  static const funding = [Color(0xFFE65100), Color(0xFFFFA726)];
+  static const projects = [Color(0xFF2E7D32), Color(0xFF66BB6A)];
+  static const publications = [Color(0xFF01579B), Color(0xFF29B6F6)];
+  static const faculty = [Color(0xFF4527A0), Color(0xFF7E57C2)];
+  static const dashboard = [Color(0xFF6A1B9A), Color(0xFFAB47BC)];
+  static const reports = [Color(0xFFAD1457), Color(0xFFEC407A)];
+  static const history = [Color(0xFF37474F), Color(0xFF78909C)];
+  static const notices = [Color(0xFFEF6C00), Color(0xFFFFB300)];
+  static const users = [Color(0xFF263238), Color(0xFF546E7A)];
+}
+
+/// App bar in the page's colour, with white text and icons.
+AppBar colouredAppBar({
+  required String title,
+  required List<Color> colors,
+  List<Widget>? actions,
+  Widget? leading,
+  bool automaticallyImplyLeading = true,
+  PreferredSizeWidget? bottom,
+}) =>
+    AppBar(
+      automaticallyImplyLeading: automaticallyImplyLeading,
+      bottom: bottom,
+      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      foregroundColor: Colors.white,
+      backgroundColor: colors.first,
+      leading: leading,
+      actions: actions,
+      flexibleSpace: Container(
+        decoration: BoxDecoration(gradient: LinearGradient(colors: [colors.first, colors.last.withValues(alpha: 0.85)])),
+      ),
+    );
+
+/// The coloured header at the top of a page: icon, what the page is for,
+/// and its key figures.
+class PageBanner extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  final List<Color> colors;
+  final List<(String value, String label)> figures;
+  final EdgeInsets margin;
+  const PageBanner({
+    super.key,
+    required this.icon,
+    required this.text,
+    required this.colors,
+    this.figures = const [],
+    this.margin = const EdgeInsets.fromLTRB(12, 10, 12, 4),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final c = colors.first;
+    return Container(
+      margin: margin,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(16),
+        gradient: LinearGradient(
+          colors: [c.withValues(alpha: 0.14), colors.last.withValues(alpha: 0.06)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+        border: Border.all(color: c.withValues(alpha: 0.25)),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Container(
+            width: 42,
+            height: 42,
+            decoration: BoxDecoration(
+              gradient: LinearGradient(colors: colors),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: Icon(icon, color: Colors.white),
+          ),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text, style: TextStyle(fontSize: 13, color: Theme.of(context).colorScheme.onSurfaceVariant))),
+        ]),
+        if (figures.isNotEmpty) ...[
+          const SizedBox(height: 10),
+          Wrap(spacing: 8, runSpacing: 8, children: [
+            for (final f in figures)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surface,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: c.withValues(alpha: 0.2)),
+                ),
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Text(f.$1, style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: c)),
+                  const SizedBox(width: 6),
+                  Text(f.$2, style: const TextStyle(fontSize: 12)),
+                ]),
+              ),
+          ]),
+        ],
+      ]),
+    );
+  }
+}
+
+/// A round coloured icon for list items.
+Widget colouredIcon(IconData icon, Color color, {double size = 20}) => CircleAvatar(
+      backgroundColor: color.withValues(alpha: 0.15),
+      child: Icon(icon, color: color, size: size),
+    );

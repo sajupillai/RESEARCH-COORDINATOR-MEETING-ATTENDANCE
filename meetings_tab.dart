@@ -11,6 +11,7 @@ import 'account_screen.dart';
 import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'minutes_screen.dart';
+import 'page_banner.dart';
 
 /// Keeps reminders, the 🔔 list and automatic minutes in step with every
 /// meeting this user can see (both portfolios). Started once at login.
@@ -80,9 +81,12 @@ class MeetingsTabState extends State<MeetingsTab> {
     final me = Session.instance.current;
     final canHost = me?.canHost ?? false;
     final myCode = me?.facultyCode ?? '';
+    final rnd = widget.portfolio == 'rnd';
+    final colors = rnd ? PageColors.rndMeetings : PageColors.meetings;
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.portfolio == 'rnd' ? 'R&D meetings' : (me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}')),
+      appBar: colouredAppBar(
+        title: rnd ? 'R&D meetings' : (me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}'),
+        colors: colors,
         actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
       floatingActionButton: canHost
@@ -114,7 +118,27 @@ class MeetingsTabState extends State<MeetingsTab> {
             if (myCode.isNotEmpty) ('invited', 'Invited'),
             ('online', 'Online'),
           ];
+          final now = DateTime.now();
+          final upcoming = all.where((m) => m.start.isAfter(now)).length;
+          final liveNow = all.where((m) => !m.start.isAfter(now) && !m.hasEnded).length;
+          final thisMonth = all.where((m) => m.start.year == now.year && m.start.month == now.month).length;
+          final withMinutes = all.where((m) => m.hasEnded && m.minutes.isNotEmpty).length;
           return Column(children: [
+            PageBanner(
+              icon: rnd ? Icons.science : Icons.groups,
+              colors: colors,
+              text: rnd
+                  ? 'Research coordinator meetings: agenda, attendance, minutes and photos. Only invited people can see each meeting.'
+                  : (canHost
+                      ? 'Create private meetings for your group, scan ID cards or share an online link, and get minutes drafted automatically.'
+                      : 'Meetings you are invited to. Tap one for the agenda, online link, minutes and your attendance.'),
+              figures: [
+                ('$upcoming', 'upcoming'),
+                if (liveNow > 0) ('$liveNow', 'live now'),
+                ('$thisMonth', 'this month'),
+                ('$withMinutes', 'with minutes'),
+              ],
+            ),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
@@ -374,9 +398,10 @@ class _MeetingFormState extends State<_MeetingForm> {
   Widget build(BuildContext context) {
     final t = meetingType(_type);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(widget.existing == null ? 'New meeting' : 'Edit meeting'),
-        actions: [TextButton(onPressed: _loading ? null : _save, child: const Text('Save'))],
+      appBar: colouredAppBar(
+        title: widget.existing == null ? 'New meeting' : 'Edit meeting',
+        colors: _portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings,
+        actions: [TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: _loading ? null : _save, child: const Text('Save'))],
       ),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
@@ -539,9 +564,10 @@ class _InviteePickerState extends State<InviteePicker> {
     ];
     final allShownOn = shown.isNotEmpty && shown.every((p) => _sel.contains(p.$1));
     return Scaffold(
-      appBar: AppBar(
-        title: Text('${_sel.length} invited'),
-        actions: [TextButton(onPressed: () => Navigator.pop(context, _sel), child: const Text('Done'))],
+      appBar: colouredAppBar(
+        title: '${_sel.length} invited',
+        colors: PageColors.meetings,
+        actions: [TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: () => Navigator.pop(context, _sel), child: const Text('Done'))],
       ),
       body: Column(children: [
         Padding(
