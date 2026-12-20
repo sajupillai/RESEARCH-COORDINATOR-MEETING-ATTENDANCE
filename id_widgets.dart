@@ -1,7 +1,7 @@
 // Department picker, ID-card barcode scanner and barcode display, used in
 // sign-up, the faculty form and the admin's user editor.
 
-import 'package:barcode/barcode.dart';
+import 'package:barcode/barcode.dart' as bc;
 import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
@@ -181,10 +181,10 @@ class _BarcodePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     final black = Paint()..color = Colors.black;
     try {
-      for (final e in Barcode.code128().make(value, width: size.width, height: size.height, drawText: true, fontHeight: 16)) {
-        if (e is BarcodeBar && e.black) {
+      for (final e in bc.Barcode.code128().make(value, width: size.width, height: size.height, drawText: true, fontHeight: 16)) {
+        if (e is bc.BarcodeBar && e.black) {
           canvas.drawRect(Rect.fromLTWH(e.left, e.top, e.width, e.height), black);
-        } else if (e is BarcodeText) {
+        } else if (e is bc.BarcodeText) {
           final tp = TextPainter(
             text: TextSpan(text: e.text, style: const TextStyle(color: Colors.black, fontSize: 15, letterSpacing: 1.5)),
             textDirection: TextDirection.ltr,
