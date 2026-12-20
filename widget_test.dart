@@ -214,4 +214,18 @@ void main() {
     final g = Faculty.fromMap({'code': 'KIT124', 'name': 'B', 'barcode': '99887766'});
     expect(g.barcodeValue, '99887766');
   });
+
+  test('academic year runs June to May', () {
+    expect(academicYear(DateTime(2026, 6, 1)), '2026-27');
+    expect(academicYear(DateTime(2027, 5, 31)), '2026-27');
+    expect(academicYear(DateTime(2026, 12, 20)), '2026-27');
+    expect(academicYear(DateTime(2026, 3, 1)), '2025-26');
+  });
+
+  test('action status is kept in the minutes', () {
+    const it = MinutesItem(title: 'Lab upgrade', actionName: 'Dr. A', done: true, doneNote: 'Ordered');
+    final back = MinutesItem.fromMap(Map<String, dynamic>.from(it.toMap()));
+    expect(back.done, isTrue);
+    expect(back.doneNote, 'Ordered');
+  });
 }

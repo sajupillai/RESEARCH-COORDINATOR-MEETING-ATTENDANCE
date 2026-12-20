@@ -91,6 +91,8 @@ class Meeting {
   final String portfolio; // 'rnd' (Research & Development) | 'meet' (Meetings)
   final String minutesRef; // e.g. KIT/HOD-F/001 (given when the host first saves the minutes)
   final int minutesIssuedMs;
+  final List<MinutesFile> minutesFiles; // handwritten minutes: scans / photos
+  final int letterheadVersion; // letterhead used for this meeting's letter (0 = built-in)
 
   const Meeting({
     this.id,
@@ -116,9 +118,11 @@ class Meeting {
     this.portfolio = 'meet',
     this.minutesRef = '',
     this.minutesIssuedMs = 0,
+    this.minutesFiles = const [],
+    this.letterheadVersion = 0,
   });
 
-  bool get hasMinutes => minutesDoc != null || minutes.trim().isNotEmpty;
+  bool get hasMinutes => minutesDoc != null || minutes.trim().isNotEmpty || minutesFiles.isNotEmpty;
   DateTime? get minutesIssued => minutesIssuedMs == 0 ? null : DateTime.fromMillisecondsSinceEpoch(minutesIssuedMs);
 
   bool get isOnline => mode == 'online' || mode == 'hybrid';
@@ -154,6 +158,8 @@ class Meeting {
         portfolio: portfolio,
         minutesRef: minutesRef,
         minutesIssuedMs: minutesIssuedMs,
+        minutesFiles: minutesFiles,
+        letterheadVersion: letterheadVersion,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -204,6 +210,10 @@ class Meeting {
       portfolio: (m['portfolio'] as String?) ?? (((m['type'] as String?) ?? 'custom') == 'custom' ? 'rnd' : 'meet'),
       minutesRef: (m['minutesRef'] as String?) ?? '',
       minutesIssuedMs: (m['minutesIssuedMs'] as num?)?.toInt() ?? 0,
+      minutesFiles: [
+        for (final f in (m['minutesFiles'] as List? ?? const [])) MinutesFile.fromMap(Map<String, dynamic>.from(f as Map)),
+      ],
+      letterheadVersion: (m['letterheadVersion'] as num?)?.toInt() ?? 0,
     );
   }
 }
@@ -230,6 +240,42 @@ MeetingType meetingType(String id) =>
 List<MeetingType> typesFor(String role) {
   final r = role == 'coordinator' ? 'admin' : role;
   return [for (final t in kMeetingTypes) if (t.hosts.contains(r)) t];
+}
+
+/// A scanned page or photo of handwritten minutes.
+class MinutesFile {
+  final String id, name, mime;
+  final int size;
+  const MinutesFile({required this.id, required this.name, required this.mime, required this.size});
+
+  bool get isImage => mime.startsWith('image/');
+  String get sizeText =>
+      size >= 1024 * 1024 ? '${(size / 1024 / 1024).toStringAsFixed(1)} MB' : '${(size / 1024).ceil()} KB';
+
+  Map<String, Object?> toMap() => {'id': id, 'name': name, 'mime': mime, 'size': size};
+
+  factory MinutesFile.fromMap(Map<String, dynamic> m) => MinutesFile(
+        id: (m['id'] as String?) ?? '',
+        name: (m['name'] as String?) ?? 'file',
+        mime: (m['mime'] as String?) ?? 'application/octet-stream',
+        size: (m['size'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// One saved letterhead (header and footer images). Letters remember the
+/// version they were made with, so changing the letterhead never alters
+/// letters already issued.
+class Letterhead {
+  final int version;
+  final String name;
+  final DateTime created;
+  const Letterhead(this.version, this.name, this.created);
+}
+
+/// Academic year label for a date: June to May, e.g. "2026-27".
+String academicYear(DateTime d) {
+  final start = d.month >= 6 ? d.year : d.year - 1;
+  return '$start-${(start + 1) % 100 < 10 ? '0' : ''}${(start + 1) % 100}';
 }
 
 /// Reference-number codes for minutes: PREFIX/TAG/001, one series per meeting type.
@@ -567,10 +613,117 @@ class AppDb {
 
   Future<void> saveMinutesCodes(MinutesCodes c) => _codesDoc.set(c.toMap());
 
+  // ---------------- Handwritten minutes (scans) ----------------
+
+  CollectionReference<Map<String, dynamic>> _mfiles(String meetingId) => _meetingRef(meetingId).collection('mfiles');
+
+  /// Saves a scan of the handwritten minutes (split into parts, up to 5 MB).
+  Future<MinutesFile> addMinutesFile(String meetingId, Uint8List data, String name, String mime) async {
+    const part = 900 * 1024;
+    if (data.length > 5 * 1024 * 1024) {
+      throw Exception('The file is ${(data.length / 1024 / 1024).toStringAsFixed(1)} MB. The limit is 5 MB.');
+    }
+    final ref = _mfiles(meetingId).doc();
+    final parts = (data.length / part).ceil().clamp(1, 1000).toInt();
+    final batch = _fs.batch()..set(ref, {'name': name, 'mime': mime, 'size': data.length, 'parts': parts});
+    for (var i = 0; i < parts; i++) {
+      final end = ((i + 1) * part).clamp(0, data.length).toInt();
+      batch.set(ref.collection('parts').doc('$i'), {'data': Blob(Uint8List.sublistView(data, i * part, end))});
+    }
+    final f = MinutesFile(id: ref.id, name: name, mime: mime, size: data.length);
+    batch.update(_meetingRef(meetingId), {
+      'minutesFiles': FieldValue.arrayUnion([f.toMap()]),
+      'updatedMs': DateTime.now().millisecondsSinceEpoch,
+    });
+    await _commit(batch.commit());
+    return f;
+  }
+
+  Future<Uint8List> loadMinutesFile(String meetingId, String fileId) async {
+    final meta = await _mfiles(meetingId).doc(fileId).get();
+    final parts = (meta.data()?['parts'] as num?)?.toInt() ?? 0;
+    final chunks = await Future.wait([for (var i = 0; i < parts; i++) _mfiles(meetingId).doc(fileId).collection('parts').doc('$i').get()]);
+    final out = BytesBuilder(copy: false);
+    for (final c in chunks) {
+      out.add((c.data()!['data'] as Blob).bytes);
+    }
+    return out.takeBytes();
+  }
+
+  Future<void> removeMinutesFile(String meetingId, MinutesFile f) async {
+    final meta = await _mfiles(meetingId).doc(f.id).get();
+    final parts = (meta.data()?['parts'] as num?)?.toInt() ?? 0;
+    final batch = _fs.batch();
+    for (var i = 0; i < parts; i++) {
+      batch.delete(_mfiles(meetingId).doc(f.id).collection('parts').doc('$i'));
+    }
+    batch
+      ..delete(_mfiles(meetingId).doc(f.id))
+      ..update(_meetingRef(meetingId), {'minutesFiles': FieldValue.arrayRemove([f.toMap()])});
+    await _commit(batch.commit());
+  }
+
+  // ---------------- Letterhead versions ----------------
+
+  DocumentReference<Map<String, dynamic>> get _lhConfig => _fs.collection('config').doc('letterhead');
+  CollectionReference<Map<String, dynamic>> get _letterheads => _fs.collection('letterheads');
+  final Map<int, (Uint8List?, Uint8List?)> _lhCache = {};
+
+  Future<int> currentLetterheadVersion() async {
+    try {
+      return ((await _lhConfig.get()).data()?['current'] as num?)?.toInt() ?? 0;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  /// Header and footer images of a version (0 = the built-in letterhead).
+  Future<(Uint8List?, Uint8List?)> letterheadImages(int version) async {
+    if (version <= 0) return (null, null);
+    if (_lhCache.containsKey(version)) return _lhCache[version]!;
+    final h = await _letterheads.doc('$version').collection('img').doc('header').get();
+    final f = await _letterheads.doc('$version').collection('img').doc('footer').get();
+    final r = ((h.data()?['data'] as Blob?)?.bytes, (f.data()?['data'] as Blob?)?.bytes);
+    return _lhCache[version] = r;
+  }
+
+  Future<List<Letterhead>> letterheadHistory() async {
+    final q = await _letterheads.get();
+    return [
+      for (final d in q.docs)
+        Letterhead(int.tryParse(d.id) ?? 0, (d.data()['name'] as String?) ?? '',
+            DateTime.fromMillisecondsSinceEpoch((d.data()['createdMs'] as num?)?.toInt() ?? 0)),
+    ]..sort((a, b) => b.version.compareTo(a.version));
+  }
+
+  /// Admin: saves a new letterhead and makes it the current one.
+  Future<int> saveLetterhead({required Uint8List header, Uint8List? footer, required String name}) async {
+    // Next number after every version ever saved (even if an older one is in use).
+    final existing = await _letterheads.get();
+    var v = await currentLetterheadVersion();
+    for (final d in existing.docs) {
+      final n = int.tryParse(d.id) ?? 0;
+      if (n > v) v = n;
+    }
+    v++;
+    final doc = _letterheads.doc('$v');
+    final batch = _fs.batch()
+      ..set(doc, {'name': name, 'createdMs': DateTime.now().millisecondsSinceEpoch, 'by': viewer?.name ?? ''})
+      ..set(doc.collection('img').doc('header'), {'data': Blob(header)});
+    if (footer != null) batch.set(doc.collection('img').doc('footer'), {'data': Blob(footer)});
+    batch.set(_lhConfig, {'current': v});
+    await batch.commit();
+    return v;
+  }
+
+  /// Admin: go back to an earlier letterhead (0 = built-in).
+  Future<void> useLetterhead(int version) => _lhConfig.set({'current': version});
+
   /// Gives the meeting's minutes the next number in its type's series
   /// (once only). Returns the reference, e.g. KIT/HOD-F/004.
   Future<String> issueMinutesRef(String meetingId) async {
     final codes = await minutesCodes();
+    final letterhead = await currentLetterheadVersion();
     return _fs.runTransaction((tx) async {
       final mref = _meetingRef(meetingId);
       final m = Meeting.fromDoc(await tx.get(mref));
@@ -581,7 +734,11 @@ class AppDb {
       final next = ((c.data()?['last'] as num?)?.toInt() ?? 0) + 1;
       final ref = formatMinutesRef(codes.prefix, tag, next);
       tx.set(counter, {'last': next, 'prefix': codes.prefix, 'tag': tag});
-      tx.update(mref, {'minutesRef': ref, 'minutesIssuedMs': DateTime.now().millisecondsSinceEpoch});
+      tx.update(mref, {
+        'minutesRef': ref,
+        'minutesIssuedMs': DateTime.now().millisecondsSinceEpoch,
+        'letterheadVersion': letterhead, // this letter keeps this letterhead
+      });
       return ref;
     });
   }
@@ -1125,6 +1282,8 @@ class MinutesItem {
   final String actionCode; // faculty responsible (optional)
   final String actionName;
   final DateTime? due;
+  final bool done; // action completed (for the Action Taken Report)
+  final String doneNote; // what was done
 
   const MinutesItem({
     required this.title,
@@ -1133,11 +1292,23 @@ class MinutesItem {
     this.actionCode = '',
     this.actionName = '',
     this.due,
+    this.done = false,
+    this.doneNote = '',
   });
 
   bool get hasAction => actionName.isNotEmpty;
 
-  MinutesItem copyWith({String? title, String? discussion, String? decision, String? actionCode, String? actionName, DateTime? due, bool clearDue = false}) =>
+  MinutesItem copyWith({
+    String? title,
+    String? discussion,
+    String? decision,
+    String? actionCode,
+    String? actionName,
+    DateTime? due,
+    bool clearDue = false,
+    bool? done,
+    String? doneNote,
+  }) =>
       MinutesItem(
         title: title ?? this.title,
         discussion: discussion ?? this.discussion,
@@ -1145,6 +1316,8 @@ class MinutesItem {
         actionCode: actionCode ?? this.actionCode,
         actionName: actionName ?? this.actionName,
         due: clearDue ? null : (due ?? this.due),
+        done: done ?? this.done,
+        doneNote: doneNote ?? this.doneNote,
       );
 
   Map<String, Object?> toMap() => {
@@ -1154,6 +1327,8 @@ class MinutesItem {
         'actionCode': actionCode,
         'actionName': actionName,
         'dueMs': due?.millisecondsSinceEpoch,
+        'done': done,
+        'doneNote': doneNote,
       };
 
   factory MinutesItem.fromMap(Map<String, dynamic> m) => MinutesItem(
@@ -1163,6 +1338,8 @@ class MinutesItem {
         actionCode: (m['actionCode'] as String?) ?? '',
         actionName: (m['actionName'] as String?) ?? '',
         due: m['dueMs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['dueMs'] as num).toInt()),
+        done: m['done'] == true,
+        doneNote: (m['doneNote'] as String?) ?? '',
       );
 }
 

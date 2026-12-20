@@ -1,8 +1,15 @@
+import 'dart:typed_data';
+
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
 
 import '../db.dart';
 import '../session.dart';
+import '../csv_utils.dart';
+import 'letterhead_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'minutes_screen.dart';
 import 'page_banner.dart';
@@ -24,6 +31,8 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
   String _type = 'all';
   String _search = '';
   DateTimeRange? _range;
+  String _year = 'All'; // academic year, June–May
+  List<Meeting> _shown = const [];
 
   Future<void> _pickRange() async {
     final now = DateTime.now();
@@ -49,6 +58,133 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
       await shareMinutesPdf(m, mm, a);
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('Could not open the minutes: $e')));
+    }
+  }
+
+  /// Excel (CSV) register for NBA / NAAC files.
+  Future<void> _exportCsv(List<Meeting> list) async {
+    final f = DateFormat('dd.MM.yyyy');
+    final t = DateFormat('h:mm a');
+    await shareCsv('Minutes_register_${_year == 'All' ? 'all' : _year}.csv', [
+      ['S.No', 'Reference No.', 'Academic year', 'Date', 'Time', 'Meeting type', 'Title', 'Venue / mode', 'Convened by',
+          'Chairperson', 'Invited', 'Present', 'Attendance %', 'Agenda items', 'Action items', 'Actions completed', 'Handwritten pages'],
+      for (var i = 0; i < list.length; i++)
+        () {
+          final m = list[i];
+          final items = m.minutesDoc?.items ?? const <MinutesItem>[];
+          final actions = items.where((x) => x.hasAction);
+          return [
+            i + 1,
+            m.minutesRef,
+            academicYear(m.start),
+            f.format(m.start),
+            '${t.format(m.start)} - ${t.format(m.end)}',
+            meetingType(m.type).label,
+            m.title,
+            [if (m.venue.isNotEmpty) m.venue, if (m.isOnline) 'Online'].join(' / '),
+            m.hostName,
+            m.minutesDoc?.chair ?? '',
+            m.invitees.length,
+            m.presentCount,
+            m.invitees.isEmpty ? '' : (m.presentCount * 100 / m.invitees.length).toStringAsFixed(0),
+            items.length,
+            actions.length,
+            actions.where((x) => x.done).length,
+            m.minutesFiles.length,
+          ];
+        }(),
+    ]);
+  }
+
+  /// Action Taken Report on the letterhead: every action from the minutes
+  /// shown, with responsible person, due date and status.
+  Future<void> _atr(List<Meeting> list) async {
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final (header, footer) = await currentLetterhead();
+      final f = DateFormat('dd.MM.yyyy');
+      final rows = <(Meeting, MinutesItem)>[
+        for (final m in list.reversed)
+          for (final it in m.minutesDoc?.items ?? const <MinutesItem>[])
+            if (it.hasAction) (m, it),
+      ];
+      final done = rows.where((r) => r.$2.done).length;
+      const shade = PdfColor.fromInt(0xFFF1F3F6);
+      pw.Widget cell(String t, {bool bold = false}) => pw.Padding(
+            padding: const pw.EdgeInsets.symmetric(horizontal: 4, vertical: 3),
+            child: pw.Text(t.replaceAll(RegExp(r'[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]'), '?'),
+                style: pw.TextStyle(fontSize: 8.5, fontWeight: bold ? pw.FontWeight.bold : pw.FontWeight.normal)),
+          );
+      final doc = pw.Document(title: 'Action Taken Report');
+      doc.addPage(letterheadPages(
+        header: header,
+        footer: footer,
+        build: (ctx) => [
+          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+            pw.Text(_year == 'All' ? 'All academic years' : 'Academic year $_year',
+                style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+            pw.Text(f.format(DateTime.now()), style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+          ]),
+          pw.SizedBox(height: 10),
+          pw.Center(
+            child: pw.Text('ACTION TAKEN REPORT',
+                style: pw.TextStyle(fontSize: 13, fontWeight: pw.FontWeight.bold, decoration: pw.TextDecoration.underline)),
+          ),
+          pw.SizedBox(height: 4),
+          pw.Center(
+            child: pw.Text(
+                '${_type == 'all' ? 'All meeting types' : meetingType(_type).label}  -  ${rows.length} actions, $done completed, ${rows.length - done} pending',
+                style: const pw.TextStyle(fontSize: 10)),
+          ),
+          pw.SizedBox(height: 10),
+          if (rows.isEmpty)
+            pw.Text('No action items recorded in these minutes.')
+          else
+            pw.Table(
+              border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.5),
+              columnWidths: const {
+                0: pw.FixedColumnWidth(24),
+                1: pw.FixedColumnWidth(78),
+                2: pw.FlexColumnWidth(3),
+                3: pw.FlexColumnWidth(1.6),
+                4: pw.FixedColumnWidth(52),
+                5: pw.FlexColumnWidth(1.6),
+              },
+              children: [
+                pw.TableRow(decoration: const pw.BoxDecoration(color: shade), children: [
+                  cell('S.No', bold: true),
+                  cell('Ref. No. / Date', bold: true),
+                  cell('Decision / action', bold: true),
+                  cell('Responsible', bold: true),
+                  cell('Due', bold: true),
+                  cell('Status / action taken', bold: true),
+                ]),
+                for (var i = 0; i < rows.length; i++)
+                  pw.TableRow(children: [
+                    cell('${i + 1}'),
+                    cell('${rows[i].$1.minutesRef.isEmpty ? '-' : rows[i].$1.minutesRef}\n${f.format(rows[i].$1.start)}'),
+                    cell(rows[i].$2.decision.isNotEmpty ? rows[i].$2.decision : rows[i].$2.title),
+                    cell(rows[i].$2.actionName),
+                    cell(rows[i].$2.due == null ? '-' : f.format(rows[i].$2.due!)),
+                    cell(rows[i].$2.done ? 'Completed${rows[i].$2.doneNote.isEmpty ? '' : ': ${rows[i].$2.doneNote}'}' : 'Pending'),
+                  ]),
+              ],
+            ),
+          pw.SizedBox(height: 44),
+          pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
+            for (final who in ['Coordinator', 'IQAC Coordinator', 'Principal'])
+              pw.Column(children: [
+                pw.Container(width: 130, height: 0.8, color: PdfColors.grey700),
+                pw.SizedBox(height: 4),
+                pw.Text(who, style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+              ]),
+          ]),
+        ],
+      ));
+      final bytes = Uint8List.fromList(await doc.save());
+      await Printing.sharePdf(bytes: bytes, filename: 'Action_Taken_Report_${_year == 'All' ? 'all' : _year}.pdf');
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('Could not make the report: $e')));
     }
   }
 
@@ -101,7 +237,15 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
         title: 'Minutes register',
         colors: _registerColors,
         actions: [
+          IconButton(onPressed: () => _exportCsv(_shown), icon: const Icon(Icons.table_view), tooltip: 'Export register (Excel)'),
+          IconButton(onPressed: () => _atr(_shown), icon: const Icon(Icons.fact_check), tooltip: 'Action Taken Report'),
           if (admin) IconButton(onPressed: _editCodes, icon: const Icon(Icons.tag), tooltip: 'Reference number codes'),
+          if (admin)
+            IconButton(
+              onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LetterheadScreen())),
+              icon: const Icon(Icons.article),
+              tooltip: 'Letterhead',
+            ),
         ],
       ),
       body: StreamBuilder<List<Meeting>>(
@@ -119,10 +263,14 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
                       m.minutesRef.toLowerCase().contains(q) ||
                       m.title.toLowerCase().contains(q) ||
                       m.hostName.toLowerCase().contains(q)) &&
+                  (_year == 'All' || academicYear(m.start) == _year) &&
                   (_range == null ||
                       (!m.start.isBefore(_range!.start) && m.start.isBefore(_range!.end.add(const Duration(days: 1))))))
                 m
           ];
+          _shown = list;
+          final years = ['All', ...({for (final m in all) academicYear(m.start)}.toList()..sort((a, b) => b.compareTo(a)))];
+          final actionsOpen = list.fold<int>(0, (n, m) => n + (m.minutesDoc?.items.where((i) => i.hasAction && !i.done).length ?? 0));
           final numbered = all.where((m) => m.minutesRef.isNotEmpty).length;
           final thisYear = all.where((m) => m.start.year == DateTime.now().year).length;
           return ListView(padding: const EdgeInsets.only(bottom: 32), children: [
@@ -135,6 +283,7 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
                 ('${all.length}', 'minutes'),
                 ('$numbered', 'with reference no.'),
                 ('$thisYear', 'this year'),
+                ('$actionsOpen', 'actions pending'),
               ],
             ),
             Padding(
@@ -149,6 +298,23 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
                 onChanged: (v) => setState(() => _search = v),
               ),
             ),
+            if (years.length > 2)
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+                child: Row(children: [
+                  for (final y in years)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        avatar: y == 'All' ? null : const Icon(Icons.school, size: 16),
+                        label: Text(y == 'All' ? 'All years' : 'AY $y'),
+                        selected: _year == y,
+                        onSelected: (_) => setState(() => _year = y),
+                      ),
+                    ),
+                ]),
+              ),
             SingleChildScrollView(
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.fromLTRB(12, 8, 12, 0),

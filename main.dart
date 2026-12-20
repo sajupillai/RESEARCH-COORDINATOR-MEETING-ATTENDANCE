@@ -19,6 +19,7 @@ import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
+import 'screens/letterhead_screen.dart';
 import 'screens/minutes_register.dart';
 import 'screens/page_banner.dart';
 import 'screens/reports_tab.dart';
@@ -571,6 +572,14 @@ class _PortfolioHome extends StatelessWidget {
                 title: const Text('Download all data'),
                 subtitle: const Text('Users, faculty, meetings, attendance, funding calls, projects and publications as Excel (CSV) files in one ZIP'),
                 onTap: () => _download(context),
+              ),
+            ),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(backgroundColor: Color(0xFF5D4037), child: Icon(Icons.article, color: Colors.white)),
+                title: const Text('Letterhead'),
+                subtitle: const Text('Upload a new letterhead (Word or pictures). New letters use it; issued letters keep theirs.'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const LetterheadScreen())),
               ),
             ),
           ],

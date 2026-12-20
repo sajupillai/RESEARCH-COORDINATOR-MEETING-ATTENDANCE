@@ -25,6 +25,7 @@ dependencies:
   xml: ^7.0.1                # Read the sheets inside .xlsx files
   path_provider: ^2.1.5
   pdf: ^3.13.1
+  printing: ^5.16.0           # Print / save the minutes letter
   barcode: ^2.2.8            # Draw Code 128 barcodes for ID cards
   local_auth: ^3.0.4         # Fingerprint / face unlock
   shared_preferences: ^2.5.6 # Remembers the fingerprint-lock setting on this phone

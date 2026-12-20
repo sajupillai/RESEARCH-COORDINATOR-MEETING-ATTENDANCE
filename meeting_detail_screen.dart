@@ -309,6 +309,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
             ),
             if (m.isOnline) _OnlineCard(meeting: m, onJoin: _join, invited: _invitedMe),
             _AgendaCard(meeting: m, canEdit: _canEdit),
+            MinutesFilesCard(meeting: m, canEdit: _canEdit),
             MeetingPhotosCard(meeting: m, canEdit: _canEdit),
             DeptFilter(
               departments: _departments,
@@ -440,6 +441,7 @@ class _MyStatusView extends StatelessWidget {
             },
           ),
         _AgendaCard(meeting: m, canEdit: false),
+        MinutesFilesCard(meeting: m, canEdit: false),
         MeetingPhotosCard(meeting: m, canEdit: false),
       ]),
     );

@@ -133,6 +133,20 @@ service cloud.firestore {
       allow update: if canHost() && request.resource.data.last == resource.data.last + 1;
     }
 
+    // Letterhead versions: admin uploads; everyone signed in can print with them.
+    match /config/letterhead {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /letterheads/{v} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+      match /img/{part} {
+        allow read: if signedIn();
+        allow write: if isAdmin();
+      }
+    }
+
     match /config/migration {
       allow read: if signedIn();
       allow write: if isAdmin();
@@ -186,6 +200,18 @@ service cloud.firestore {
           && request.resource.data.facultyCode == myCode()
           && request.resource.data.meetingId == mid
           && request.resource.data.method == 'Online';
+      }
+
+      // Handwritten minutes (scans / photos), split into parts.
+      match /mfiles/{fid} {
+        allow read: if canSee(mid);
+        allow create, delete: if isHost(mid);
+        allow update: if false;
+        match /parts/{n} {
+          allow read: if canSee(mid);
+          allow create, delete: if isHost(mid);
+          allow update: if false;
+        }
       }
 
       match /mphotos/{pid} {

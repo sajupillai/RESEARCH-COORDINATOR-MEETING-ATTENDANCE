@@ -1,6 +1,10 @@
 import 'dart:typed_data';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show compute, kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'package:printing/printing.dart';
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
 import 'package:pdf/pdf.dart';
@@ -8,6 +12,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
 import '../db.dart';
+import '../rnd.dart' show shrinkImage;
 import '../session.dart';
 import 'page_banner.dart';
 
@@ -100,9 +105,14 @@ String _safe(String s) => s
     .replaceAll('•', '-')
     .replaceAll(RegExp(r'[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]'), '?');
 
-/// The KIT letterhead (header and footer cut from the official letterhead).
-Future<(pw.MemoryImage?, pw.MemoryImage?)> _letterhead() async {
+/// The letterhead for a letter: the version saved with the meeting (so old
+/// letters never change), or the built-in KIT letterhead (version 0).
+Future<(pw.MemoryImage?, pw.MemoryImage?)> _letterhead(int version) async {
   try {
+    if (version > 0) {
+      final (h, f) = await AppDb.instance.letterheadImages(version);
+      if (h != null) return (pw.MemoryImage(h), f == null ? null : pw.MemoryImage(f));
+    }
     final h = await rootBundle.load('assets/letterhead/header.png');
     final f = await rootBundle.load('assets/letterhead/footer.png');
     return (pw.MemoryImage(h.buffer.asUint8List()), pw.MemoryImage(f.buffer.asUint8List()));
@@ -111,12 +121,54 @@ Future<(pw.MemoryImage?, pw.MemoryImage?)> _letterhead() async {
   }
 }
 
+/// Builds a letterhead page set (header/footer) used by the minutes letter
+/// and the Action Taken Report.
+pw.MultiPage letterheadPages({
+  required pw.MemoryImage? header,
+  required pw.MemoryImage? footer,
+  required List<pw.Widget> Function(pw.Context) build,
+}) {
+  const maroon = PdfColor.fromInt(0xFF7B1E3A);
+  const grey = PdfColor.fromInt(0xFF4A5568);
+  return pw.MultiPage(
+    pageFormat: PdfPageFormat.a4,
+    margin: const pw.EdgeInsets.fromLTRB(40, 24, 40, 20),
+    header: (ctx) => pw.Column(children: [
+      if (header != null)
+        pw.Image(header, width: 515)
+      else ...[
+        pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
+        pw.SizedBox(height: 4),
+        pw.Container(height: 1.2, color: maroon),
+      ],
+      pw.SizedBox(height: 10),
+    ]),
+    footer: (ctx) => pw.Column(children: [
+      if (footer == null) pw.Container(height: 1.2, color: maroon),
+      pw.SizedBox(height: 4),
+      pw.Stack(alignment: pw.Alignment.bottomCenter, children: [
+        if (footer != null) pw.Image(footer, width: 515),
+        pw.Align(
+          alignment: pw.Alignment.centerRight,
+          child: pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),
+        ),
+      ]),
+    ]),
+    build: build,
+  );
+}
+
+/// Letterhead images for the current version (used by new reports).
+Future<(pw.MemoryImage?, pw.MemoryImage?)> currentLetterhead() async =>
+    _letterhead(await AppDb.instance.currentLetterheadVersion());
+
 final _dd = DateFormat('dd.MM.yyyy');
 final _tm = DateFormat('h:mm a');
 
 /// Minutes on the institution's letterhead, with the reference number.
-Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
-  final (header, footer) = await _letterhead();
+Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a, {Map<MinutesFile, List<int>> scans = const {}}) async {
+  final (header, footer) = await _letterhead(m.minutesRef.isEmpty ? await AppDb.instance.currentLetterheadVersion() : m.letterheadVersion);
   final doc = pw.Document(title: _safe('Minutes - ${m.minutesRef.isEmpty ? m.title : m.minutesRef}'));
   const ink = PdfColor.fromInt(0xFF1A202C);
   const grey = PdfColor.fromInt(0xFF4A5568);
@@ -143,32 +195,10 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
     if (m.isOnline) (m.mode == 'hybrid' ? 'In person and online' : 'Online'),
   ].join(' / ');
 
-  doc.addPage(pw.MultiPage(
-    pageFormat: PdfPageFormat.a4,
-    margin: const pw.EdgeInsets.fromLTRB(40, 24, 40, 20),
-    header: (ctx) => pw.Column(children: [
-      // The letterhead image already carries its ruled line.
-      if (header != null)
-        pw.Image(header, width: 515)
-      else ...[
-        pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
-            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
-        pw.SizedBox(height: 4),
-        pw.Container(height: 1.2, color: maroon),
-      ],
-      pw.SizedBox(height: 10),
-    ]),
-    footer: (ctx) => pw.Column(children: [
-      if (footer == null) pw.Container(height: 1.2, color: maroon),
-      pw.SizedBox(height: 4),
-      pw.Stack(alignment: pw.Alignment.bottomCenter, children: [
-        if (footer != null) pw.Image(footer, width: 515),
-        pw.Align(
-          alignment: pw.Alignment.centerRight,
-          child: pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),
-        ),
-      ]),
-    ]),
+  final typed = mm.items.any((i) => i.discussion.isNotEmpty || i.decision.isNotEmpty) || mm.otherMatters.isNotEmpty;
+  doc.addPage(letterheadPages(
+    header: header,
+    footer: footer,
     build: (ctx) => [
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
         pw.Text(_safe('Ref. No.: ${m.minutesRef.isEmpty ? '(not issued)' : m.minutesRef}'),
@@ -183,6 +213,16 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
       pw.SizedBox(height: 4),
       pw.Center(child: pw.Text(_safe(m.title), style: const pw.TextStyle(fontSize: 11.5), textAlign: pw.TextAlign.center)),
       pw.SizedBox(height: 10),
+      pw.RichText(text: pw.TextSpan(children: [
+        pw.TextSpan(text: 'Sub: ', style: pw.TextStyle(fontSize: 10.5, fontWeight: pw.FontWeight.bold)),
+        pw.TextSpan(
+            text: _safe('Minutes of the ${meetingType(m.type).label} meeting held on ${_dd.format(m.start)} - reg.'),
+            style: const pw.TextStyle(fontSize: 10.5)),
+      ])),
+      pw.SizedBox(height: 6),
+      para('The ${typed ? 'minutes' : 'details'} of the meeting held on ${DateFormat('dd.MM.yyyy').format(m.start)} at '
+          '${_tm.format(m.start)}${m.venue.isNotEmpty ? ' in ${m.venue}' : ''} are recorded below for information and necessary action.'),
+      pw.SizedBox(height: 8),
       pw.Table(
         border: pw.TableBorder.all(color: PdfColors.grey500, width: 0.6),
         columnWidths: const {0: pw.FixedColumnWidth(120), 1: pw.FlexColumnWidth()},
@@ -256,12 +296,20 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
         ),
       ],
       if (mm.otherMatters.isNotEmpty) ...[heading('Any other matters'), para(mm.otherMatters)],
+      if (m.minutesFiles.isNotEmpty) ...[
+        heading('Handwritten minutes'),
+        para(typed
+            ? 'The handwritten minutes recorded at the meeting are enclosed as Annexure.'
+            : 'The minutes were recorded in handwriting and are enclosed as Annexure.'),
+        for (var i = 0; i < m.minutesFiles.length; i++)
+          para('Annexure ${i + 1}: ${m.minutesFiles[i].name}${m.minutesFiles[i].isImage ? '' : ' (PDF, enclosed separately)'}'),
+      ],
       pw.SizedBox(height: 44),
       pw.Row(mainAxisAlignment: pw.MainAxisAlignment.spaceBetween, children: [
         for (final who in [
           ('Prepared by', mm.preparedBy),
           ('Chairperson', mm.chair),
-          ('Principal', ''),
+          ('Principal', 'Authorised signatory'),
         ])
           pw.Column(crossAxisAlignment: pw.CrossAxisAlignment.center, children: [
             pw.Container(width: 140, height: 0.8, color: PdfColors.grey700),
@@ -274,6 +322,23 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
       pw.Text('Copy to: All members, File', style: const pw.TextStyle(fontSize: 9.5, color: grey)),
     ],
   ));
+  // Scanned handwritten pages, one per page, after the letter.
+  var n = 0;
+  for (final f in m.minutesFiles) {
+    n++;
+    final bytes = scans[f];
+    if (bytes == null || !f.isImage) continue;
+    final label = 'Annexure $n - ${m.minutesRef.isEmpty ? m.title : m.minutesRef}';
+    doc.addPage(pw.Page(
+      pageFormat: PdfPageFormat.a4,
+      margin: const pw.EdgeInsets.all(28),
+      build: (ctx) => pw.Column(children: [
+        pw.Text(_safe(label), style: pw.TextStyle(fontSize: 10, fontWeight: pw.FontWeight.bold)),
+        pw.SizedBox(height: 8),
+        pw.Expanded(child: pw.Center(child: pw.Image(pw.MemoryImage(Uint8List.fromList(bytes)), fit: pw.BoxFit.contain))),
+      ]),
+    ));
+  }
   return doc.save();
 }
 
@@ -281,14 +346,167 @@ String _fileName(Meeting m) => m.minutesRef.isNotEmpty
     ? 'Minutes_${m.minutesRef.replaceAll('/', '-')}.pdf'
     : 'Minutes_${DateFormat('yyyy-MM-dd').format(m.start)}_${m.title.replaceAll(RegExp(r'[^A-Za-z0-9]+'), '_')}.pdf';
 
+Future<Uint8List> _letterBytes(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
+  final scans = <MinutesFile, List<int>>{};
+  for (final f in m.minutesFiles.where((f) => f.isImage)) {
+    try {
+      scans[f] = await AppDb.instance.loadMinutesFile(m.id!, f.id);
+    } catch (_) {}
+  }
+  return Uint8List.fromList(await minutesPdf(m, mm, a, scans: scans));
+}
+
+/// Download / share the letter as PDF.
 Future<void> shareMinutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
-  final bytes = await minutesPdf(m, mm, a);
-  final name = _fileName(m);
-  await SharePlus.instance.share(ShareParams(
-    files: [XFile.fromData(Uint8List.fromList(bytes), mimeType: 'application/pdf', name: name)],
-    fileNameOverrides: [name],
-    subject: 'Minutes - ${m.title}',
-  ));
+  final bytes = await _letterBytes(m, mm, a);
+  await Printing.sharePdf(bytes: bytes, filename: _fileName(m), subject: 'Minutes - ${m.minutesRef.isEmpty ? m.title : m.minutesRef}');
+}
+
+/// Print the letter (phone / laptop print dialog; "Save as PDF" also works).
+Future<void> printMinutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) async {
+  final bytes = await _letterBytes(m, mm, a);
+  await Printing.layoutPdf(onLayout: (_) async => bytes, name: _fileName(m));
+}
+
+/// Opens a handwritten-minutes file: photos on screen, PDFs in the viewer.
+Future<void> openMinutesFile(BuildContext context, Meeting m, MinutesFile f) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final bytes = await AppDb.instance.loadMinutesFile(m.id!, f.id);
+    if (!context.mounted) return;
+    if (f.isImage) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          insetPadding: const EdgeInsets.all(10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: InteractiveViewer(maxScale: 5, child: Image.memory(bytes))),
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+          ]),
+        ),
+      );
+    } else {
+      await Printing.sharePdf(bytes: bytes, filename: f.name);
+    }
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not open the file: $e')));
+  }
+}
+
+/// Handwritten minutes on a meeting: view them; the host can add or remove.
+class MinutesFilesCard extends StatefulWidget {
+  final Meeting meeting;
+  final bool canEdit;
+  const MinutesFilesCard({super.key, required this.meeting, required this.canEdit});
+
+  @override
+  State<MinutesFilesCard> createState() => _MinutesFilesCardState();
+}
+
+class _MinutesFilesCardState extends State<MinutesFilesCard> {
+  bool _busy = false;
+
+  Future<void> _add() async {
+    final how = kIsWeb
+        ? 'file'
+        : await showModalBottomSheet<String>(
+            context: context,
+            builder: (ctx) => SafeArea(
+              child: Wrap(children: [
+                ListTile(
+                    leading: const Icon(Icons.photo_camera),
+                    title: const Text('Take photos of the pages'),
+                    onTap: () => Navigator.pop(ctx, 'camera')),
+                ListTile(
+                    leading: const Icon(Icons.attach_file),
+                    title: const Text('Choose a scanned PDF or image'),
+                    onTap: () => Navigator.pop(ctx, 'file')),
+              ]),
+            ),
+          );
+    if (how == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      Uint8List bytes;
+      String name;
+      if (how == 'camera') {
+        final shot = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, imageQuality: 90);
+        if (shot == null) return;
+        bytes = await shot.readAsBytes();
+        name = 'Minutes_page_${widget.meeting.minutesFiles.length + 1}.jpg';
+      } else {
+        final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png']);
+        if (file == null) return;
+        bytes = await file.readAsBytes();
+        name = file.name;
+      }
+      setState(() => _busy = true);
+      var mime = name.toLowerCase().endsWith('.pdf') ? 'application/pdf' : 'image/jpeg';
+      if (mime.startsWith('image/')) {
+        bytes = await compute(shrinkImage, bytes);
+        name = name.replaceAll(RegExp(r'\.(png|jpe?g)$', caseSensitive: false), '.jpg');
+        mime = 'image/jpeg';
+      }
+      await AppDb.instance.addMinutesFile(widget.meeting.id!, bytes, name, mime);
+      messenger.showSnackBar(const SnackBar(content: Text('Handwritten minutes added.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<Meeting?>(
+      stream: AppDb.instance.meetingStream(widget.meeting.id!),
+      builder: (context, snap) {
+        final m = snap.data ?? widget.meeting;
+        if (m.minutesFiles.isEmpty && !widget.canEdit) return const SizedBox.shrink();
+        return Card(
+          margin: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                const Icon(Icons.draw_outlined, color: Color(0xFF5D4037)),
+                const SizedBox(width: 8),
+                const Expanded(child: Text('Handwritten minutes', style: TextStyle(fontWeight: FontWeight.w600))),
+                if (widget.canEdit)
+                  _busy
+                      ? const Padding(
+                          padding: EdgeInsets.all(10),
+                          child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))
+                      : TextButton.icon(onPressed: _add, icon: const Icon(Icons.add_a_photo), label: const Text('Upload')),
+              ]),
+              if (m.minutesFiles.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.only(left: 32, bottom: 4),
+                  child: Text('Upload photos or a scanned PDF of minutes written on paper. They are attached to the letter.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey)),
+                ),
+              for (var i = 0; i < m.minutesFiles.length; i++)
+                ListTile(
+                  dense: true,
+                  contentPadding: const EdgeInsets.only(left: 24),
+                  leading: Icon(m.minutesFiles[i].isImage ? Icons.image_outlined : Icons.picture_as_pdf_outlined),
+                  title: Text('Annexure ${i + 1}: ${m.minutesFiles[i].name}', overflow: TextOverflow.ellipsis),
+                  subtitle: Text(m.minutesFiles[i].sizeText),
+                  onTap: () => openMinutesFile(context, m, m.minutesFiles[i]),
+                  trailing: widget.canEdit
+                      ? IconButton(
+                          icon: const Icon(Icons.close),
+                          tooltip: 'Remove',
+                          onPressed: () => AppDb.instance.removeMinutesFile(m.id!, m.minutesFiles[i]),
+                        )
+                      : null,
+                ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
 }
 
 /// Coordinator: prepare, edit and share the minutes of one meeting.
@@ -516,12 +734,15 @@ class _MinutesScreenState extends State<MinutesScreen> {
               final mm = _mm;
               if (v == 'pdf') {
                 await shareMinutesPdf(_meeting, mm, a!);
+              } else if (v == 'print') {
+                await printMinutesPdf(_meeting, mm, a!);
               } else {
                 await SharePlus.instance.share(ShareParams(text: minutesText(_meeting, mm, a!), subject: 'Minutes - ${_meeting.minutesRef.isEmpty ? _meeting.title : _meeting.minutesRef}'));
               }
             },
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 'pdf', child: ListTile(leading: Icon(Icons.picture_as_pdf), title: Text('Share as PDF'))),
+              PopupMenuItem(value: 'pdf', child: ListTile(leading: Icon(Icons.picture_as_pdf), title: Text('Letter as PDF (download / share)'))),
+              PopupMenuItem(value: 'print', child: ListTile(leading: Icon(Icons.print), title: Text('Print letter'))),
               PopupMenuItem(value: 'text', child: ListTile(leading: Icon(Icons.chat), title: Text('Share as text (WhatsApp)'))),
             ],
           ),
@@ -612,12 +833,35 @@ class _MinutesScreenState extends State<MinutesScreen> {
                       trailing: const Icon(Icons.edit, size: 18),
                       onTap: () => _pickAction(i),
                     ),
+                    if (_mm.items[i].hasAction)
+                      CheckboxListTile(
+                        contentPadding: EdgeInsets.zero,
+                        dense: true,
+                        value: _mm.items[i].done,
+                        title: const Text('Action completed'),
+                        subtitle: const Text('Shown in the Action Taken Report'),
+                        onChanged: (v) => setState(() {
+                          final cur = _collect();
+                          _mm = MeetingMinutes(
+                            chair: cur.chair,
+                            otherMatters: cur.otherMatters,
+                            preparedBy: cur.preparedBy,
+                            preparedAt: cur.preparedAt,
+                            items: [
+                              for (var j = 0; j < cur.items.length; j++) j == i ? cur.items[j].copyWith(done: v ?? false) : cur.items[j],
+                            ],
+                          );
+                        }),
+                      ),
                   ]),
                 ),
               ]),
             ),
           ),
         OutlinedButton.icon(onPressed: _addItem, icon: const Icon(Icons.add), label: const Text('Add item')),
+        const SizedBox(height: 8),
+        // Minutes written on paper: upload photos / a scan instead of (or as well as) typing.
+        MinutesFilesCard(meeting: m, canEdit: true),
         const SizedBox(height: 12),
         TextField(
           controller: _other,
