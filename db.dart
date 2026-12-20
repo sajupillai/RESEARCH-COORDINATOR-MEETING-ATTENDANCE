@@ -34,22 +34,28 @@ class Faculty {
   final String name;
   final String department;
   final String phone;
+  final String barcode; // what the ID-card barcode reads, if different from the code
 
   const Faculty({
     required this.code,
     required this.name,
     this.department = '',
     this.phone = '',
+    this.barcode = '',
   });
 
+  /// The value printed as this person's barcode.
+  String get barcodeValue => barcode.isNotEmpty ? barcode : code;
+
   Map<String, Object?> toMap() =>
-      {'code': code, 'name': name, 'department': department, 'phone': phone};
+      {'code': code, 'name': name, 'department': department, 'phone': phone, 'barcode': barcode};
 
   factory Faculty.fromMap(Map<String, Object?> m) => Faculty(
         code: (m['code'] as String?) ?? '',
         name: (m['name'] as String?) ?? '',
         department: (m['department'] as String?) ?? '',
         phone: (m['phone'] as String?) ?? '',
+        barcode: (m['barcode'] as String?) ?? '',
       );
 
   bool matches(String search) {
@@ -387,7 +393,65 @@ class AppDb {
         name: f.name.trim(),
         department: f.department.trim(),
         phone: f.phone.trim(),
+        barcode: normalizeCode(f.barcode) == normalizeCode(f.code) ? '' : normalizeCode(f.barcode),
       );
+
+  /// Finds a faculty member from a scanned value: their code, or the
+  /// separate barcode stored for their ID card.
+  Future<Faculty?> facultyForScan(String raw) async {
+    final c = normalizeCode(raw);
+    final f = await getFaculty(c);
+    if (f != null) return f;
+    final q = await _faculty.where('barcode', isEqualTo: c).limit(1).get();
+    return q.docs.isEmpty ? null : Faculty.fromMap(q.docs.first.data());
+  }
+
+  // ---------------- Departments ----------------
+  // The admin's list (config/departments) plus any department already used
+  // in the faculty list, so new and old departments are always offered.
+
+  DocumentReference<Map<String, dynamic>> get _deptDoc => _fs.collection('config').doc('departments');
+
+  Stream<List<String>> departmentsStream() => _deptDoc.snapshots().asyncMap((d) async {
+        final names = <String>{
+          for (final n in (d.data()?['names'] as List? ?? const [])) '$n'.trim(),
+        };
+        try {
+          names.addAll([for (final f in await allFaculty()) f.department.trim()]);
+        } catch (_) {
+          // Faculty cannot read the whole list; the admin's list is enough.
+        }
+        names.removeWhere((n) => n.isEmpty);
+        return names.toList()..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+      });
+
+  Future<List<String>> departments() => departmentsStream().first;
+
+  /// Admin: copy every department used in the faculty list into the list
+  /// shown on the sign-up screen.
+  Future<void> syncDepartments() async {
+    final names = {for (final f in await allFaculty()) f.department.trim()}..remove('');
+    if (names.isNotEmpty) await _deptDoc.set({'names': FieldValue.arrayUnion(names.toList())}, SetOptions(merge: true));
+  }
+
+  Future<void> addDepartment(String name) =>
+      _deptDoc.set({'names': FieldValue.arrayUnion([name.trim()])}, SetOptions(merge: true));
+
+  Future<void> removeDepartment(String name) =>
+      _deptDoc.set({'names': FieldValue.arrayRemove([name.trim()])}, SetOptions(merge: true));
+
+  /// Renames a department in the list and on every faculty record.
+  Future<int> renameDepartment(String from, String to) async {
+    final rows = await _faculty.where('department', isEqualTo: from).get();
+    final batch = _fs.batch()
+      ..set(_deptDoc, {'names': FieldValue.arrayRemove([from])}, SetOptions(merge: true));
+    for (final d in rows.docs) {
+      batch.update(d.reference, {'department': to.trim()});
+    }
+    await batch.commit();
+    await addDepartment(to);
+    return rows.docs.length;
+  }
 
   Future<void> saveFaculty(Faculty f) async {
     final c = _clean(f);
@@ -542,9 +606,10 @@ class AppDb {
   // ---------------- Attendance ----------------
 
   Future<MarkResult> markAttendance(Meeting m, String rawCode, {String method = 'QR'}) async {
-    final code = normalizeCode(rawCode);
-    final f = await getFaculty(code);
-    if (f == null) return MarkResult(MarkOutcome.unknown, code);
+    final scanned = normalizeCode(rawCode);
+    final f = await facultyForScan(scanned);
+    if (f == null) return MarkResult(MarkOutcome.unknown, scanned);
+    final code = f.code;
 
     final ref = _att(m.id!).doc(docIdForCode(code));
     final existing = await ref.get();

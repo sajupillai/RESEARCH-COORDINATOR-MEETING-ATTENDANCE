@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../session.dart';
 import 'account_screen.dart';
+import 'id_widgets.dart';
 
 /// Email + password login, with "Create account" and "Forgot password".
 class LoginScreen extends StatefulWidget {
@@ -17,6 +18,9 @@ class _LoginScreenState extends State<LoginScreen> {
   final _password = TextEditingController();
   final _name = TextEditingController();
   final _code = TextEditingController();
+  final _phone = TextEditingController();
+  final _barcode = TextEditingController();
+  String _dept = '';
   bool _signUp = false;
   bool _busy = false;
   bool _hide = true;
@@ -28,6 +32,8 @@ class _LoginScreenState extends State<LoginScreen> {
     _password.dispose();
     _name.dispose();
     _code.dispose();
+    _phone.dispose();
+    _barcode.dispose();
     super.dispose();
   }
 
@@ -40,7 +46,8 @@ class _LoginScreenState extends State<LoginScreen> {
     try {
       if (_signUp) {
         await Session.instance.signUp(_email.text, _password.text);
-        await Session.instance.createProfile(name: _name.text, facultyCode: _code.text);
+        await Session.instance.createProfile(
+            name: _name.text, facultyCode: _code.text, department: _dept, phone: _phone.text, barcode: _barcode.text);
       } else {
         await Session.instance.signIn(_email.text, _password.text);
       }
@@ -111,6 +118,8 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                       validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
                     ),
+                    ...accountExtraFields(context,
+                        dept: _dept, onDept: (d) => setState(() => _dept = d), phone: _phone, barcode: _barcode, code: _code),
                     const SizedBox(height: 12),
                   ],
                   TextFormField(
@@ -188,6 +197,9 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   final _key = GlobalKey<FormState>();
   final _name = TextEditingController();
   final _code = TextEditingController();
+  final _phone = TextEditingController();
+  final _barcode = TextEditingController();
+  String _dept = '';
   bool _busy = false;
   String? _error;
 
@@ -195,6 +207,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   void dispose() {
     _name.dispose();
     _code.dispose();
+    _phone.dispose();
+    _barcode.dispose();
     super.dispose();
   }
 
@@ -205,7 +219,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
       _error = null;
     });
     try {
-      await Session.instance.createProfile(name: _name.text, facultyCode: _code.text);
+      await Session.instance.createProfile(
+          name: _name.text, facultyCode: _code.text, department: _dept, phone: _phone.text, barcode: _barcode.text);
     } catch (e) {
       if (mounted) setState(() => _error = authErrorText(e));
     } finally {
@@ -239,6 +254,8 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
             decoration: const InputDecoration(labelText: 'Faculty code (as on your ID card)'),
             validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
           ),
+          ...accountExtraFields(context,
+              dept: _dept, onDept: (d) => setState(() => _dept = d), phone: _phone, barcode: _barcode, code: _code),
           if (_error != null) ...[
             const SizedBox(height: 12),
             Text(_error!, style: TextStyle(color: Theme.of(context).colorScheme.error)),
@@ -284,3 +301,56 @@ class FirebaseSetupNeededScreen extends StatelessWidget {
         ),
       );
 }
+
+/// Department, phone and ID-card barcode fields shown when creating an account.
+List<Widget> accountExtraFields(
+  BuildContext context, {
+  required String dept,
+  required ValueChanged<String> onDept,
+  required TextEditingController phone,
+  required TextEditingController barcode,
+  required TextEditingController code,
+}) =>
+    [
+      const SizedBox(height: 12),
+      DepartmentField(value: dept, onChanged: onDept),
+      const SizedBox(height: 12),
+      TextFormField(
+        controller: phone,
+        keyboardType: TextInputType.phone,
+        decoration: const InputDecoration(labelText: 'Mobile number (optional)', prefixIcon: Icon(Icons.phone)),
+      ),
+      const SizedBox(height: 12),
+      TextFormField(
+        controller: barcode,
+        textCapitalization: TextCapitalization.characters,
+        decoration: InputDecoration(
+          labelText: 'ID card barcode (optional)',
+          helperText: 'Leave empty if the barcode on your ID card is your faculty code',
+          prefixIcon: const Icon(Icons.qr_code_2),
+          suffixIcon: IconButton(
+            tooltip: 'Scan ID card',
+            icon: const Icon(Icons.qr_code_scanner),
+            onPressed: () async {
+              final v = await scanOneBarcode(context);
+              if (v != null) barcode.text = v;
+            },
+          ),
+        ),
+      ),
+      Align(
+        alignment: Alignment.centerLeft,
+        child: TextButton.icon(
+          icon: const Icon(Icons.qr_code),
+          label: const Text('No ID card? Preview the barcode the app will make for you'),
+          onPressed: () {
+            final v = barcode.text.trim().isNotEmpty ? barcode.text.trim() : code.text.trim().toUpperCase();
+            if (v.isEmpty) {
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Enter your faculty code first.')));
+              return;
+            }
+            showBarcodeSheet(context, name: 'Your barcode', value: v);
+          },
+        ),
+      ),
+    ];

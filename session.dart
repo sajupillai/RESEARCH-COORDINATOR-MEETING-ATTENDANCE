@@ -6,7 +6,7 @@ import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
-import 'db.dart' show docIdForCode;
+import 'db.dart' show docIdForCode, Faculty;
 import 'qr_parser.dart';
 
 const kAndroidPackage = 'edu.college.rc.faculty_attendance';
@@ -45,6 +45,7 @@ class AppUser {
   final String role; // admin | management | principal | hod | faculty  ('coordinator' = old name of admin)
   final bool reminders; // meeting reminder notifications on this user's phones
   final int noticesSeenMs; // when this user last opened the notifications list
+  final String department;
 
   const AppUser({
     required this.uid,
@@ -54,6 +55,7 @@ class AppUser {
     required this.role,
     this.reminders = true,
     this.noticesSeenMs = 0,
+    this.department = '',
   });
 
   /// Admin: sets roles, manages the faculty list and funding calls.
@@ -81,6 +83,7 @@ class AppUser {
       role: (m['role'] as String?) ?? 'faculty',
       reminders: (m['reminders'] as bool?) ?? true,
       noticesSeenMs: (m['noticesSeenMs'] as num?)?.toInt() ?? 0,
+      department: (m['department'] as String?) ?? '',
     );
   }
 }
@@ -135,19 +138,31 @@ class Session {
   /// faculty (the admin sets roles in "App users").
   /// Each faculty code can belong to one account only (codes/{code}), so nobody
   /// can use someone else's code to see their meetings.
-  Future<void> createProfile({required String name, required String facultyCode}) async {
+  /// Also adds the person to the faculty list under their department (if
+  /// they are not there yet), so they can be invited and scanned at once.
+  Future<void> createProfile({
+    required String name,
+    required String facultyCode,
+    String department = '',
+    String phone = '',
+    String barcode = '',
+  }) async {
     final u = _auth.currentUser!;
     final code = normalizeCode(facultyCode);
+    final dept = department.trim();
     final cfg = _fs.collection('config').doc('app');
     final claim = _codes.doc(docIdForCode(code));
+    final fac = _fs.collection('faculty').doc(docIdForCode(code));
     await _fs.runTransaction((tx) async {
       final c = await tx.get(cfg);
       final first = !c.exists;
+      DocumentSnapshot<Map<String, dynamic>>? existing;
       if (code.isNotEmpty) {
         final cl = await tx.get(claim);
         if (cl.exists && cl.data()?['uid'] != u.uid) {
           throw const CodeTakenException();
         }
+        existing = await tx.get(fac);
         tx.set(claim, {'uid': u.uid, 'code': code});
       }
       tx.set(users.doc(u.uid), {
@@ -155,11 +170,61 @@ class Session {
         'name': name.trim(),
         'facultyCode': code,
         'codeId': code.isEmpty ? '' : docIdForCode(code),
+        'department': dept,
         'role': first ? 'admin' : 'faculty',
         'createdMs': DateTime.now().millisecondsSinceEpoch,
       });
       if (first) tx.set(cfg, {'firstCoordinator': u.uid});
+      if (code.isNotEmpty && existing != null) {
+        if (!existing.exists) {
+          tx.set(fac, Faculty(
+            code: code,
+            name: name.trim(),
+            department: dept,
+            phone: phone.trim(),
+            barcode: normalizeCode(barcode) == code ? '' : normalizeCode(barcode),
+          ).toMap());
+        } else if (((existing.data()?['department'] as String?) ?? '').isEmpty && dept.isNotEmpty) {
+          tx.update(fac, {'department': dept});
+        }
+      }
     });
+  }
+
+  /// Admin: change any user's details. Updates the profile, the code lock
+  /// and the faculty list record together.
+  Future<void> adminUpdateUser(
+    AppUser u, {
+    required String name,
+    required String facultyCode,
+    required String role,
+    required String department,
+    required String phone,
+    required String barcode,
+  }) async {
+    final code = normalizeCode(facultyCode);
+    if (code != u.facultyCode) {
+      if (code.isNotEmpty) {
+        final cl = await _codes.doc(docIdForCode(code)).get();
+        if (cl.exists && cl.data()?['uid'] != u.uid) throw const CodeTakenException();
+      }
+      await setCode(u, code);
+    }
+    final batch = _fs.batch()
+      ..update(users.doc(u.uid), {'name': name.trim(), 'role': role, 'department': department.trim()});
+    if (code.isNotEmpty) {
+      batch.set(
+        _fs.collection('faculty').doc(docIdForCode(code)),
+        Faculty(
+          code: code,
+          name: name.trim(),
+          department: department.trim(),
+          phone: phone.trim(),
+          barcode: normalizeCode(barcode) == code ? '' : normalizeCode(barcode),
+        ).toMap(),
+      );
+    }
+    await batch.commit();
   }
 
   /// Accounts made before codes were locked: claim the code now if it is free.
@@ -173,6 +238,11 @@ class Session {
       // Older accounts: store the code's id too (the rules use it to find the department).
       final me = await users.doc(u.uid).get();
       if (me.data()?['codeId'] == null) await users.doc(u.uid).update({'codeId': docIdForCode(u.facultyCode)});
+      // Accounts made before sign-up added people to the faculty list.
+      final fac = _fs.collection('faculty').doc(docIdForCode(u.facultyCode));
+      if (!(await fac.get()).exists) {
+        await fac.set(Faculty(code: u.facultyCode, name: u.name, department: u.department).toMap());
+      }
     } catch (_) {
       // Offline, or already claimed by someone else (the admin sees duplicates in App users).
     }

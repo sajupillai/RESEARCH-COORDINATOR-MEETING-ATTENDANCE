@@ -4,8 +4,10 @@ import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../app_lock.dart';
+import '../db.dart';
 import '../session.dart';
 import 'history_screen.dart';
+import 'id_widgets.dart';
 import 'page_banner.dart';
 
 /// Profile icon in every app bar: shows who is logged in, My attendance,
@@ -88,6 +90,13 @@ class AccountButton extends StatelessWidget {
             shareThisApp();
           case 'lock':
             _toggleLock(context);
+          case 'barcode':
+            () async {
+              final f = await AppDb.instance.getFaculty(u!.facultyCode).catchError((Object _) => null);
+              if (context.mounted) {
+                showBarcodeSheet(context, name: u.name, value: f?.barcodeValue ?? u.facultyCode);
+              }
+            }();
           case 'logout':
             _logout(context);
         }
@@ -112,6 +121,8 @@ class AccountButton extends StatelessWidget {
             value: 'profile', child: ListTile(leading: Icon(Icons.edit), title: Text('Edit my details'))),
         const PopupMenuItem(
             value: 'lock', child: ListTile(leading: Icon(Icons.fingerprint), title: Text('Fingerprint lock on/off'))),
+        if (u?.facultyCode.isNotEmpty ?? false)
+          const PopupMenuItem(value: 'barcode', child: ListTile(leading: Icon(Icons.qr_code), title: Text('My barcode'))),
         PopupMenuItem(
           value: 'reminders',
           child: ListTile(
@@ -282,11 +293,13 @@ class _UsersScreenState extends State<UsersScreen> {
             ),
             for (final u in shown)
               ListTile(
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => EditUserScreen(user: u))),
                 leading: CircleAvatar(child: Text(roleName(u.role).substring(0, 1))),
                 title: Text(u.name.isEmpty ? u.email : u.name),
                 subtitle: Text([
                   u.email,
                   if (u.facultyCode.isNotEmpty) u.facultyCode,
+                  if (u.department.isNotEmpty) u.department,
                   if ((codeCount[u.facultyCode] ?? 0) > 1) '⚠ same code as another account',
                 ].join('  •  ')),
                 trailing: Row(mainAxisSize: MainAxisSize.min, children: [
@@ -307,8 +320,13 @@ class _UsersScreenState extends State<UsersScreen> {
                           },
                   ),
                   PopupMenuButton<String>(
-                    onSelected: (v) => v == 'code' ? _editCode(u) : _remove(u),
+                    onSelected: (v) => switch (v) {
+                      'edit' => Navigator.push(context, MaterialPageRoute(builder: (_) => EditUserScreen(user: u))),
+                      'code' => _editCode(u),
+                      _ => _remove(u),
+                    },
                     itemBuilder: (_) => [
+                      const PopupMenuItem(value: 'edit', child: Text('Edit details')),
                       const PopupMenuItem(value: 'code', child: Text('Change faculty code')),
                       if (u.uid != me?.uid) const PopupMenuItem(value: 'remove', child: Text('Remove account')),
                     ],
@@ -335,3 +353,154 @@ Future<void> shareThisApp() => SharePlus.instance.share(ShareParams(
           'Get the app (Android phone, laptop or iPhone):\n$kInstallLink\n\n'
           'Sign up with your email and your faculty code exactly as on your ID card.',
     ));
+
+/// Admin: change a user's name, faculty code, department, phone, barcode and role.
+class EditUserScreen extends StatefulWidget {
+  final AppUser user;
+  const EditUserScreen({super.key, required this.user});
+
+  @override
+  State<EditUserScreen> createState() => _EditUserScreenState();
+}
+
+class _EditUserScreenState extends State<EditUserScreen> {
+  final _key = GlobalKey<FormState>();
+  late final _name = TextEditingController(text: widget.user.name);
+  late final _code = TextEditingController(text: widget.user.facultyCode);
+  final _phone = TextEditingController();
+  final _barcode = TextEditingController();
+  late String _dept = widget.user.department;
+  late String _role = kRoles.contains(widget.user.role) ? widget.user.role : 'admin';
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.user.facultyCode.isNotEmpty) {
+      AppDb.instance.getFaculty(widget.user.facultyCode).then((f) {
+        if (f == null || !mounted) return;
+        setState(() {
+          _phone.text = f.phone;
+          _barcode.text = f.barcode;
+          if (_dept.isEmpty) _dept = f.department;
+          if (_name.text.trim().isEmpty) _name.text = f.name;
+        });
+      }).catchError((Object _) {});
+    }
+  }
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _code.dispose();
+    _phone.dispose();
+    _barcode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    if (!_key.currentState!.validate()) return;
+    setState(() => _busy = true);
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    try {
+      await Session.instance.adminUpdateUser(
+        widget.user,
+        name: _name.text,
+        facultyCode: _code.text,
+        role: _role,
+        department: _dept,
+        phone: _phone.text,
+        barcode: _barcode.text,
+      );
+      messenger.showSnackBar(const SnackBar(content: Text('Details saved.')));
+      nav.pop();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text(authErrorText(e))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final me = Session.instance.current;
+    return Scaffold(
+      appBar: colouredAppBar(
+        title: 'Edit user',
+        colors: PageColors.users,
+        actions: [
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: Colors.white),
+            onPressed: _busy ? null : _save,
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+      body: Form(
+        key: _key,
+        child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 40), children: [
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            leading: const Icon(Icons.email),
+            title: Text(widget.user.email),
+            subtitle: const Text('Login email (the user changes it themselves)'),
+          ),
+          TextFormField(
+            controller: _name,
+            textCapitalization: TextCapitalization.words,
+            decoration: const InputDecoration(labelText: 'Name', prefixIcon: Icon(Icons.person)),
+            validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
+          ),
+          TextFormField(
+            controller: _code,
+            textCapitalization: TextCapitalization.characters,
+            decoration: const InputDecoration(labelText: 'Faculty code (unique)', prefixIcon: Icon(Icons.badge)),
+          ),
+          const SizedBox(height: 8),
+          DepartmentField(value: _dept, allowNew: true, required: false, onChanged: (v) => setState(() => _dept = v)),
+          TextFormField(
+            controller: _phone,
+            keyboardType: TextInputType.phone,
+            decoration: const InputDecoration(labelText: 'Mobile number', prefixIcon: Icon(Icons.phone)),
+          ),
+          TextFormField(
+            controller: _barcode,
+            textCapitalization: TextCapitalization.characters,
+            decoration: InputDecoration(
+              labelText: 'ID card barcode (if not the code)',
+              prefixIcon: const Icon(Icons.qr_code_2),
+              suffixIcon: IconButton(
+                tooltip: 'Scan ID card',
+                icon: const Icon(Icons.qr_code_scanner),
+                onPressed: () async {
+                  final v = await scanOneBarcode(context);
+                  if (v != null) setState(() => _barcode.text = v);
+                },
+              ),
+            ),
+          ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              icon: const Icon(Icons.qr_code),
+              label: const Text('Show / generate barcode'),
+              onPressed: () {
+                final v = _barcode.text.trim().isNotEmpty ? _barcode.text.trim() : _code.text.trim().toUpperCase();
+                if (v.isNotEmpty) showBarcodeSheet(context, name: _name.text.trim(), value: v);
+              },
+            ),
+          ),
+          const SizedBox(height: 8),
+          DropdownButtonFormField<String>(
+            initialValue: _role,
+            decoration: const InputDecoration(labelText: 'Role', prefixIcon: Icon(Icons.admin_panel_settings)),
+            items: [for (final r in kRoles) DropdownMenuItem(value: r, child: Text(roleName(r)))],
+            // You cannot change your own role (so there is always an admin).
+            onChanged: widget.user.uid == me?.uid ? null : (v) => setState(() => _role = v ?? _role),
+          ),
+        ]),
+      ),
+    );
+  }
+}

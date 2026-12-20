@@ -147,19 +147,22 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a) 
     pageFormat: PdfPageFormat.a4,
     margin: const pw.EdgeInsets.fromLTRB(40, 24, 40, 20),
     header: (ctx) => pw.Column(children: [
-      if (header != null) pw.Image(header, width: 515) else pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
-          style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
-      pw.SizedBox(height: 4),
-      pw.Container(height: 1.6, color: maroon),
-      pw.SizedBox(height: 1.5),
-      pw.Container(height: 0.6, color: maroon),
+      // The letterhead image already carries its ruled line.
+      if (header != null)
+        pw.Image(header, width: 515)
+      else ...[
+        pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
+            style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
+        pw.SizedBox(height: 4),
+        pw.Container(height: 1.2, color: maroon),
+      ],
       pw.SizedBox(height: 10),
     ]),
     footer: (ctx) => pw.Column(children: [
-      pw.Container(height: 1.2, color: maroon),
+      if (footer == null) pw.Container(height: 1.2, color: maroon),
       pw.SizedBox(height: 4),
-      pw.Stack(alignment: pw.Alignment.center, children: [
-        if (footer != null) pw.Image(footer, height: 34),
+      pw.Stack(alignment: pw.Alignment.bottomCenter, children: [
+        if (footer != null) pw.Image(footer, width: 515),
         pw.Align(
           alignment: pw.Alignment.centerRight,
           child: pw.Text('Page ${ctx.pageNumber} of ${ctx.pagesCount}', style: const pw.TextStyle(fontSize: 8, color: grey)),

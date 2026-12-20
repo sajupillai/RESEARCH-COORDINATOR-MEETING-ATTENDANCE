@@ -142,6 +142,19 @@ service cloud.firestore {
       // Hosts see the faculty list; faculty see only their own record.
       allow read: if canHost() || (signedIn() && (resource == null || resource.data.code == myCode()));
       allow write: if isAdmin();
+      // A new account adds itself to the faculty list (its own code only).
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.codeId == id
+        && request.resource.data.code == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;
+      // ...and may fill in its department if the admin left it empty.
+      allow update: if signedIn() && resource.data.code == myCode() && resource.data.department == ''
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['department']);
+    }
+
+    // Department list: shown on the sign-up screen, so anyone may read it.
+    match /config/departments {
+      allow read: if true;
+      allow write: if isAdmin();
     }
 
     // ---------------- Meetings (private) ----------------

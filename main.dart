@@ -132,6 +132,7 @@ class _HomeScreenState extends State<HomeScreen> {
       AppDb.instance
           .migrateOldMeetings(adminUid: widget.user.uid, adminName: widget.user.name)
           .catchError((Object _) => 0);
+      AppDb.instance.syncDepartments().catchError((Object _) {});
     }
     Reminders.instance.setEnabled(widget.user.reminders);
     MeetingSync.start();

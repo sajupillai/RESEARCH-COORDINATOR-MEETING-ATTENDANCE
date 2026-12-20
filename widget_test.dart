@@ -207,4 +207,11 @@ void main() {
     expect(c.tagFor('hod_faculty'), 'DEPT');
     expect(c.tagFor('principal_hod'), 'P-HOD');
   });
+
+  test('faculty barcode falls back to the code', () {
+    const f = Faculty(code: 'KIT123', name: 'A', department: 'EEE');
+    expect(f.barcodeValue, 'KIT123');
+    final g = Faculty.fromMap({'code': 'KIT124', 'name': 'B', 'barcode': '99887766'});
+    expect(g.barcodeValue, '99887766');
+  });
 }

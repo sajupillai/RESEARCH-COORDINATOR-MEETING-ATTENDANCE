@@ -8,6 +8,7 @@ import 'notifications_screen.dart';
 import 'dept_filter.dart';
 import 'photo_widgets.dart';
 import 'history_screen.dart';
+import 'id_widgets.dart';
 import 'page_banner.dart';
 
 class FacultyTab extends StatefulWidget {
@@ -102,10 +103,15 @@ class FacultyTabState extends State<FacultyTab> {
             colors: PageColors.faculty,
             actions: [
               PopupMenuButton<String>(
-                onSelected: (v) => v == 'import' ? _import() : _export(),
+                onSelected: (v) => switch (v) {
+                  'import' => _import(),
+                  'depts' => Navigator.push(context, MaterialPageRoute(builder: (_) => const DepartmentsScreen())),
+                  _ => _export(),
+                },
                 itemBuilder: (_) => const [
                   PopupMenuItem(value: 'import', child: Text('Import list (paste CSV)')),
                   PopupMenuItem(value: 'export', child: Text('Export list')),
+                  PopupMenuItem(value: 'depts', child: Text('Departments')),
                 ],
               ),
               const NotificationBell(),
@@ -214,7 +220,7 @@ class _FacultyForm extends StatefulWidget {
 
 class _FacultyFormState extends State<_FacultyForm> {
   final _key = GlobalKey<FormState>();
-  late final TextEditingController _code, _name, _dept, _phone;
+  late final TextEditingController _code, _name, _dept, _phone, _barcode;
 
   @override
   void initState() {
@@ -224,6 +230,7 @@ class _FacultyFormState extends State<_FacultyForm> {
     _name = TextEditingController(text: e?.name ?? '');
     _dept = TextEditingController(text: e?.department ?? '');
     _phone = TextEditingController(text: e?.phone ?? '');
+    _barcode = TextEditingController(text: e?.barcode ?? '');
   }
 
   @override
@@ -232,6 +239,7 @@ class _FacultyFormState extends State<_FacultyForm> {
     _name.dispose();
     _dept.dispose();
     _phone.dispose();
+    _barcode.dispose();
     super.dispose();
   }
 
@@ -275,14 +283,43 @@ class _FacultyFormState extends State<_FacultyForm> {
               decoration: const InputDecoration(labelText: 'Name'),
               validator: (v) => (v == null || v.trim().isEmpty) ? 'Required' : null,
             ),
-            TextFormField(
-              controller: _dept,
-              decoration: const InputDecoration(labelText: 'Department'),
+            DepartmentField(
+              value: _dept.text,
+              allowNew: true,
+              required: false,
+              onChanged: (v) => setState(() => _dept.text = v),
             ),
             TextFormField(
               controller: _phone,
               keyboardType: TextInputType.phone,
               decoration: const InputDecoration(labelText: 'Phone (optional)'),
+            ),
+            TextFormField(
+              controller: _barcode,
+              textCapitalization: TextCapitalization.characters,
+              decoration: InputDecoration(
+                labelText: 'ID card barcode (if not the code)',
+                suffixIcon: IconButton(
+                  tooltip: 'Scan ID card',
+                  icon: const Icon(Icons.qr_code_scanner),
+                  onPressed: () async {
+                    final v = await scanOneBarcode(context);
+                    if (v != null) setState(() => _barcode.text = v);
+                  },
+                ),
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton.icon(
+                icon: const Icon(Icons.qr_code),
+                label: const Text('Show / generate barcode'),
+                onPressed: () {
+                  final v = _barcode.text.trim().isNotEmpty ? _barcode.text.trim() : normalizeCode(_code.text);
+                  if (v.isEmpty) return;
+                  showBarcodeSheet(context, name: _name.text.trim().isEmpty ? v : _name.text.trim(), value: v);
+                },
+              ),
             ),
           ]),
         ),
@@ -299,12 +336,99 @@ class _FacultyFormState extends State<_FacultyForm> {
                 name: _name.text.trim(),
                 department: _dept.text.trim(),
                 phone: _phone.text.trim(),
+                barcode: _barcode.text.trim(),
               ),
             );
           },
           child: const Text('Save'),
         ),
       ],
+    );
+  }
+}
+
+
+/// Admin: the list of departments. New ones appear at once in sign-up,
+/// the faculty form and the user editor.
+class DepartmentsScreen extends StatelessWidget {
+  const DepartmentsScreen({super.key});
+
+  Future<String?> _ask(BuildContext context, String title, [String initial = '']) {
+    final c = TextEditingController(text: initial);
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: TextField(controller: c, autofocus: true, textCapitalization: TextCapitalization.characters),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: colouredAppBar(title: 'Departments', colors: PageColors.faculty),
+      floatingActionButton: FloatingActionButton.extended(
+        icon: const Icon(Icons.add),
+        label: const Text('Add department'),
+        onPressed: () async {
+          final n = await _ask(context, 'New department');
+          if (n != null && n.isNotEmpty) await AppDb.instance.addDepartment(n);
+        },
+      ),
+      body: StreamBuilder<List<Faculty>>(
+        stream: AppDb.instance.facultyStream(),
+        builder: (context, fs) => StreamBuilder<List<String>>(
+          stream: AppDb.instance.departmentsStream(),
+          builder: (context, snap) {
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final names = snap.data!;
+            final count = <String, int>{};
+            for (final f in fs.data ?? const <Faculty>[]) {
+              count[f.department.trim()] = (count[f.department.trim()] ?? 0) + 1;
+            }
+            return ListView(padding: const EdgeInsets.only(bottom: 96), children: [
+              PageBanner(
+                icon: Icons.apartment,
+                colors: PageColors.faculty,
+                text: 'Departments offered when creating accounts and adding faculty. A new department can be used straight away.',
+                figures: [('${names.length}', 'departments'), ('${fs.data?.length ?? 0}', 'faculty')],
+              ),
+              for (final n in names)
+                ListTile(
+                  leading: colouredIcon(Icons.apartment, PageColors.faculty.first),
+                  title: Text(n),
+                  subtitle: Text('${count[n] ?? 0} faculty'),
+                  trailing: PopupMenuButton<String>(
+                    onSelected: (v) async {
+                      final messenger = ScaffoldMessenger.of(context);
+                      if (v == 'rename') {
+                        final to = await _ask(context, 'Rename $n', n);
+                        if (to == null || to.isEmpty || to == n) return;
+                        final moved = await AppDb.instance.renameDepartment(n, to);
+                        messenger.showSnackBar(SnackBar(content: Text('Renamed. $moved faculty moved to $to.')));
+                      } else {
+                        if ((count[n] ?? 0) > 0) {
+                          messenger.showSnackBar(SnackBar(content: Text('$n still has ${count[n]} faculty. Move them first.')));
+                          return;
+                        }
+                        await AppDb.instance.removeDepartment(n);
+                      }
+                    },
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'rename', child: Text('Rename')),
+                      PopupMenuItem(value: 'remove', child: Text('Remove')),
+                    ],
+                  ),
+                ),
+            ]);
+          },
+        ),
+      ),
     );
   }
 }
