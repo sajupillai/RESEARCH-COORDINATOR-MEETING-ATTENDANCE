@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:firebase_auth/firebase_auth.dart';
 import 'package:firebase_core/firebase_core.dart';
 import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_lock.dart';
 import 'notices.dart';
@@ -10,6 +12,7 @@ import 'reminders.dart';
 import 'screens/account_screen.dart';
 import 'screens/dashboard_tab.dart';
 import 'db.dart';
+import 'export_all.dart';
 import 'screens/faculty_tab.dart';
 import 'screens/funding_tab.dart';
 import 'screens/history_screen.dart';
@@ -104,6 +107,7 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _index = 0;
   String? _portfolio; // null = home tiles, 'meet' = Meetings, 'rnd' = Research & Development
+  String? _pendingTab; // tab to open after a feature tile is tapped on the home page
   final _reportsKey = GlobalKey<ReportsTabState>();
   final _historyKey = GlobalKey<HistoryScreenState>();
   final _dashboardKey = GlobalKey<DashboardTabState>();
@@ -168,9 +172,10 @@ class _HomeScreenState extends State<HomeScreen> {
     if (_portfolio == null) {
       return _PortfolioHome(
         user: u,
-        onOpen: (p) => setState(() {
+        onOpen: (p, [tab]) => setState(() {
           _portfolio = p;
           _index = 1;
+          _pendingTab = tab;
         }),
       );
     }
@@ -224,6 +229,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 const NavigationDestination(icon: Icon(Icons.history), label: 'My attendance'),
               ),
           ];
+    if (_pendingTab != null) {
+      final i = tabs.indexWhere((t) => t.$2.label == _pendingTab);
+      if (i > 0) _index = i;
+      _pendingTab = null;
+    }
     final index = _index.clamp(1, tabs.length - 1);
 
     return PopScope(
@@ -253,54 +263,278 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-/// First screen after login: two portfolios.
+// Contact shown on the home page.
+const kContactName = 'Saju Pillai';
+const kContactRole = 'CoordiNet coordinator';
+const kContactEmail = 'sajube82@gmail.com';
+const kContactPhone = '9597594167';
+
+/// One feature on the home page: opens a tab in a portfolio.
+class _Feature {
+  final String portfolio, tab, title, text;
+  final IconData icon;
+  final Color color;
+  const _Feature(this.portfolio, this.tab, this.icon, this.color, this.title, this.text);
+}
+
+/// First screen after login: a welcome banner, the two portfolios, every
+/// feature with a short description, admin tools and the contact.
 class _PortfolioHome extends StatelessWidget {
   final AppUser user;
-  final ValueChanged<String> onOpen;
+  final void Function(String portfolio, [String? tab]) onOpen;
   const _PortfolioHome({required this.user, required this.onOpen});
+
+  List<_Feature> get _features {
+    final seesOthers = user.canViewAll || user.isPrincipal || user.isHod;
+    return [
+      _Feature('meet', 'Meetings', Icons.event_available, const Color(0xFF00897B), 'Meetings',
+          user.canHost ? 'Create private meetings and invite people' : 'Meetings you are invited to'),
+      _Feature('meet', 'Meetings', Icons.qr_code_scanner, const Color(0xFF3949AB), 'ID-card attendance',
+          user.canHost ? 'Scan ID cards; Present or Late by time' : 'See whether you were marked present'),
+      _Feature('meet', 'Meetings', Icons.videocam, const Color(0xFF1E88E5), 'Online meetings',
+          'Join Meet / Zoom links; attendance is marked automatically'),
+      _Feature('meet', 'Meetings', Icons.description, const Color(0xFF6D4C41), 'Minutes of meeting',
+          'Drafted from the agenda when a meeting ends; share as PDF'),
+      if (seesOthers)
+        _Feature('meet', 'Dashboard', Icons.insights, const Color(0xFF8E24AA), 'Dashboard',
+            'Attendance %, monthly trend, departments, below 75%'),
+      if (seesOthers)
+        _Feature('meet', 'Reports', Icons.bar_chart, const Color(0xFFD81B60), 'Reports',
+            'Attendance per faculty with CSV export'),
+      if (!user.isAdmin && user.facultyCode.isNotEmpty)
+        _Feature('meet', 'My attendance', Icons.history, const Color(0xFF546E7A), 'My attendance',
+            'Your meetings, status and attendance %'),
+      if (user.isAdmin)
+        _Feature('meet', 'Faculty', Icons.badge, const Color(0xFF5E35B1), 'Faculty list',
+            'Add or import faculty, photos and departments'),
+      _Feature('rnd', 'Funding', Icons.campaign, const Color(0xFFF4511E), 'Funding calls',
+          'Grant calls with deadline countdown and reminders'),
+      _Feature('rnd', 'Projects', Icons.account_balance, const Color(0xFF43A047), 'Projects & grants',
+          'Proposals and sanctioned projects with proof and UC'),
+      _Feature('rnd', 'Publications', Icons.menu_book, const Color(0xFF0277BD), 'Publications & patents',
+          'Papers, impact factor, patents, front-page proof'),
+      _Feature('rnd', 'R&D meetings', Icons.groups, const Color(0xFF283593), 'R&D meetings',
+          'Research coordinator meetings and minutes'),
+    ];
+  }
+
+  Future<void> _download(BuildContext context) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(children: [
+          SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2.5)),
+          SizedBox(width: 16),
+          Expanded(child: Text('Collecting all data…')),
+        ]),
+      ),
+    );
+    try {
+      final n = await downloadAllData();
+      nav.pop();
+      messenger.showSnackBar(SnackBar(content: Text('Downloaded $n records as a ZIP of Excel (CSV) files.')));
+    } catch (e) {
+      nav.pop();
+      messenger.showSnackBar(SnackBar(content: Text('Could not download: $e')));
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    Widget tile(String id, IconData icon, String title, String lines, Color color) => Card(
+    final features = _features;
+
+    Widget portfolio(String id, String title, String text, List<IconData> icons, List<Color> colors) => Card(
           clipBehavior: Clip.antiAlias,
+          elevation: 2,
           child: InkWell(
             onTap: () => onOpen(id),
-            child: Padding(
-              padding: const EdgeInsets.all(20),
+            child: Container(
+              decoration: BoxDecoration(gradient: LinearGradient(colors: colors, begin: Alignment.topLeft, end: Alignment.bottomRight)),
+              padding: const EdgeInsets.all(18),
               child: Row(children: [
-                CircleAvatar(radius: 30, backgroundColor: color.withValues(alpha: 0.15), child: Icon(icon, size: 30, color: color)),
+                // A small "picture": the portfolio's main icon with two badges.
+                SizedBox(
+                  width: 84,
+                  height: 84,
+                  child: Stack(children: [
+                    Positioned(
+                      left: 0,
+                      top: 6,
+                      child: CircleAvatar(
+                        radius: 36,
+                        backgroundColor: Colors.white.withValues(alpha: 0.22),
+                        child: Icon(icons.first, size: 40, color: Colors.white),
+                      ),
+                    ),
+                    Positioned(
+                      right: 0,
+                      top: 0,
+                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons.at(1), size: 17, color: colors.first)),
+                    ),
+                    Positioned(
+                      right: 2,
+                      bottom: 0,
+                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons.at(2), size: 17, color: colors.last)),
+                    ),
+                  ]),
+                ),
                 const SizedBox(width: 16),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700)),
+                    Text(title, style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w700, color: Colors.white)),
                     const SizedBox(height: 4),
-                    Text(lines, style: TextStyle(color: cs.onSurfaceVariant)),
+                    Text(text, style: TextStyle(color: Colors.white.withValues(alpha: 0.92))),
                   ]),
                 ),
-                const Icon(Icons.chevron_right),
+                const Icon(Icons.arrow_forward_ios, color: Colors.white, size: 18),
               ]),
             ),
           ),
         );
+
+    Widget featureTile(_Feature f) => Card(
+          elevation: 0,
+          color: f.color.withValues(alpha: 0.08),
+          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: f.color.withValues(alpha: 0.25))),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(14),
+            onTap: () => onOpen(f.portfolio, f.tab),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Container(
+                  width: 44,
+                  height: 44,
+                  decoration: BoxDecoration(color: f.color, borderRadius: BorderRadius.circular(12)),
+                  child: Icon(f.icon, color: Colors.white),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(f.title, style: const TextStyle(fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 2),
+                    Text(f.text, style: TextStyle(fontSize: 12.5, color: cs.onSurfaceVariant)),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+        );
+
+    Widget contactButton(IconData icon, String label, Color color, String url) => OutlinedButton.icon(
+          onPressed: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication),
+          icon: Icon(icon, color: color),
+          label: Text(label),
+        );
+
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CoordiNet'),
+        title: const Text('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
-      body: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 32), children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(4, 8, 4, 16),
-          child: Text('Welcome, ${user.name.split(' ').first}  •  ${user.roleLabel}',
-              style: Theme.of(context).textTheme.titleMedium),
-        ),
-        tile('rnd', Icons.science_outlined, 'Research & Development',
-            'R&D meetings, funding calls, projects & grants, publications & patents', Colors.indigo),
-        const SizedBox(height: 8),
-        tile('meet', Icons.groups_outlined, 'Meetings',
-            'Department, principal and management meetings, attendance, minutes${user.canViewAll || user.isPrincipal || user.isHod ? ', dashboard and reports' : ''}',
-            Colors.teal),
-      ]),
+      body: LayoutBuilder(builder: (context, box) {
+        final cols = box.maxWidth > 1000 ? 3 : (box.maxWidth > 620 ? 2 : 1);
+        return ListView(padding: const EdgeInsets.fromLTRB(16, 4, 16, 32), children: [
+          // Welcome banner
+          Container(
+            padding: const EdgeInsets.all(20),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              gradient: const LinearGradient(colors: [Color(0xFF283593), Color(0xFF00897B)]),
+            ),
+            child: Row(children: [
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('Welcome, ${user.name.split(' ').first}',
+                      style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w700, color: Colors.white)),
+                  const SizedBox(height: 4),
+                  Text('Meetings, attendance, minutes and research in one place',
+                      style: TextStyle(color: Colors.white.withValues(alpha: 0.9))),
+                  const SizedBox(height: 10),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                    decoration: BoxDecoration(color: Colors.white.withValues(alpha: 0.2), borderRadius: BorderRadius.circular(20)),
+                    child: Text(
+                        '${user.roleLabel}${user.facultyCode.isEmpty ? '' : '  •  ${user.facultyCode}'}  •  ${DateFormat('EEE, d MMM').format(DateTime.now())}',
+                        style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+                  ),
+                ]),
+              ),
+              const Icon(Icons.hub, size: 56, color: Colors.white70),
+            ]),
+          ),
+          const SizedBox(height: 14),
+          portfolio('rnd', 'Research & Development', 'R&D meetings, funding calls, projects & grants, publications & patents',
+              [Icons.science, Icons.menu_book, Icons.campaign], const [Color(0xFF3949AB), Color(0xFF8E24AA)]),
+          const SizedBox(height: 6),
+          portfolio(
+              'meet',
+              'Meetings',
+              'Department, principal and management meetings, attendance and minutes',
+              [Icons.groups, Icons.qr_code_scanner, Icons.description],
+              const [Color(0xFF00897B), Color(0xFF43A047)]),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+            child: Text('What you can do', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          ),
+          GridView.count(
+            crossAxisCount: cols,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 4,
+            crossAxisSpacing: 4,
+            childAspectRatio: cols == 1 ? 4.6 : 3.4,
+            children: [for (final f in features) featureTile(f)],
+          ),
+          if (user.isAdmin) ...[
+            Padding(
+              padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+              child: Text('Admin tools', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(backgroundColor: Color(0xFF00897B), child: Icon(Icons.download, color: Colors.white)),
+                title: const Text('Download all data'),
+                subtitle: const Text('Users, faculty, meetings, attendance, funding calls, projects and publications as Excel (CSV) files in one ZIP'),
+                onTap: () => _download(context),
+              ),
+            ),
+          ],
+          Padding(
+            padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
+            child: Text('Contact', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+          ),
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  const CircleAvatar(radius: 24, backgroundColor: Color(0xFF283593), child: Icon(Icons.support_agent, color: Colors.white)),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      const Text(kContactName, style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+                      Text(kContactRole, style: TextStyle(color: cs.onSurfaceVariant)),
+                      const SizedBox(height: 4),
+                      const SelectableText('$kContactEmail\n+91 $kContactPhone'),
+                    ]),
+                  ),
+                ]),
+                const SizedBox(height: 12),
+                Wrap(spacing: 8, runSpacing: 8, children: [
+                  contactButton(Icons.email, 'Email', const Color(0xFFD93025), 'mailto:$kContactEmail?subject=CoordiNet'),
+                  contactButton(Icons.call, 'Call', const Color(0xFF1E88E5), 'tel:+91$kContactPhone'),
+                  contactButton(Icons.chat, 'WhatsApp', const Color(0xFF25D366), 'https://wa.me/91$kContactPhone'),
+                ]),
+              ]),
+            ),
+          ),
+        ]);
+      }),
     );
   }
 }

@@ -17,7 +17,7 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart; do
+          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart export_all.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
@@ -106,6 +106,14 @@ jobs:
                   <intent>
                       <action android:name="android.intent.action.VIEW" />
                       <data android:scheme="https" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SENDTO" />
+                      <data android:scheme="mailto" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.DIAL" />
+                      <data android:scheme="tel" />
                   </intent>'''
           if '<queries>' in s:
               s = s.replace('<queries>', q, 1)

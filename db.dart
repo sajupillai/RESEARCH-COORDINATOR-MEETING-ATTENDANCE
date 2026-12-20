@@ -562,6 +562,9 @@ class AppDb {
     }
   }
 
+  /// Every attendance mark (admin / management only; used by Download all data).
+  Future<List<AttendanceEntry>> allAttendance() async => _entriesFrom(await _fs.collectionGroup('att').get());
+
   /// Attendance of all these meetings (admin/management read it in one go).
   Future<List<AttendanceEntry>> _attendanceOf(List<Meeting> meetings) async {
     if (viewer?.viewAll ?? false) {
