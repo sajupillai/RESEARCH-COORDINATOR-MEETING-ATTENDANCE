@@ -189,4 +189,14 @@ void main() {
     expect(const Viewer(uid: 'a', name: 'A', code: 'F1', viewAll: false, role: 'hod').seesOthers, isTrue);
     expect(const Viewer(uid: 'a', name: 'A', code: 'F1', viewAll: true, role: 'management').seesOthers, isTrue);
   });
+
+  test('attachments and impact factor are kept', () {
+    const a = Attachment(id: 'f1', name: 'uc.pdf', mime: 'application/pdf', kind: 'uc', size: 2400000);
+    const p = Publication(ownerUid: 'u', ownerName: 'A', title: 'T', year: 2026, impactFactor: 4.632, attachments: [a]);
+    final back = Publication.fromMap('x', Map<String, dynamic>.from(p.toMap()));
+    expect(back.impactFactor, 4.632);
+    expect(back.attachments.single.kind, 'uc');
+    expect(a.sizeText, '2.3 MB');
+    expect(mimeFor('Front.JPG'), 'image/jpeg');
+  });
 }

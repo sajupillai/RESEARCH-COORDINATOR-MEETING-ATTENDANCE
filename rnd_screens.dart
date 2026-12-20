@@ -1,5 +1,11 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
+import 'package:share_plus/share_plus.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../csv_utils.dart';
@@ -58,6 +64,229 @@ Widget _summary(BuildContext context, List<(String, String)> items) => Padding(
       ]),
     );
 
+// ---------------------------------------------------------------- Attachments
+
+/// Opens an attached file: photos are shown, PDFs go to the phone's viewer
+/// (or download in a browser).
+Future<void> openAttachment(BuildContext context, Attachment a) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final nav = Navigator.of(context);
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => const Center(child: CircularProgressIndicator()),
+  );
+  try {
+    final bytes = await RndDb.instance.loadFile(a.id);
+    nav.pop();
+    if (a.isImage && context.mounted) {
+      await showDialog<void>(
+        context: context,
+        builder: (ctx) => Dialog(
+          insetPadding: const EdgeInsets.all(12),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(child: InteractiveViewer(maxScale: 5, child: Image.memory(bytes))),
+            OverflowBar(children: [
+              TextButton.icon(
+                onPressed: () => SharePlus.instance
+                    .share(ShareParams(files: [XFile.fromData(bytes, mimeType: a.mime, name: a.name)], fileNameOverrides: [a.name])),
+                icon: const Icon(Icons.share),
+                label: const Text('Share / save'),
+              ),
+              TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Close')),
+            ]),
+          ]),
+        ),
+      );
+    } else {
+      await SharePlus.instance
+          .share(ShareParams(files: [XFile.fromData(bytes, mimeType: a.mime, name: a.name)], fileNameOverrides: [a.name]));
+    }
+  } catch (e) {
+    nav.pop();
+    messenger.showSnackBar(SnackBar(content: Text('Could not open the file: $e')));
+  }
+}
+
+/// Keeps track of files added or removed while a form is open, so that
+/// cancelling the form leaves nothing behind.
+class _FileDraft {
+  final List<Attachment> files;
+  final Set<String> added = {};
+  final List<Attachment> removed = [];
+  bool saved = false;
+  _FileDraft(List<Attachment> start) : files = [...start];
+
+  List<Attachment> of(String kind) => [for (final a in files) if (a.kind == kind) a];
+
+  /// After Save: really delete the files the user removed.
+  void commit() {
+    saved = true;
+    for (final a in removed) {
+      RndDb.instance.deleteFile(a.id).catchError((Object _) {});
+    }
+  }
+
+  /// Form closed without saving: delete files uploaded in this visit.
+  void discard() {
+    if (saved) return;
+    for (final id in added) {
+      RndDb.instance.deleteFile(id).catchError((Object _) {});
+    }
+  }
+}
+
+/// One attachment slot in a form ("Proof of submission", "Front page", …).
+class _AttachmentSlot extends StatefulWidget {
+  final String label;
+  final String help;
+  final String kind;
+  final _FileDraft draft;
+  final Future<String> Function() department;
+  final VoidCallback onChanged;
+  const _AttachmentSlot({
+    required this.label,
+    required this.help,
+    required this.kind,
+    required this.draft,
+    required this.department,
+    required this.onChanged,
+  });
+
+  @override
+  State<_AttachmentSlot> createState() => _AttachmentSlotState();
+}
+
+class _AttachmentSlotState extends State<_AttachmentSlot> {
+  bool _busy = false;
+
+  Future<void> _add() async {
+    final how = kIsWeb
+        ? 'file'
+        : await showModalBottomSheet<String>(
+            context: context,
+            builder: (ctx) => SafeArea(
+              child: Wrap(children: [
+                ListTile(
+                  leading: const Icon(Icons.photo_camera),
+                  title: const Text('Take a photo'),
+                  onTap: () => Navigator.pop(ctx, 'camera'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.attach_file),
+                  title: const Text('Choose a PDF or image'),
+                  onTap: () => Navigator.pop(ctx, 'file'),
+                ),
+              ]),
+            ),
+          );
+    if (how == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      List<int>? bytes;
+      String name;
+      if (how == 'camera') {
+        final shot = await ImagePicker().pickImage(source: ImageSource.camera, maxWidth: 2400, imageQuality: 90);
+        if (shot == null) return;
+        bytes = await shot.readAsBytes();
+        name = '${widget.kind}_${DateFormat('yyyyMMdd_HHmm').format(DateTime.now())}.jpg';
+      } else {
+        final file = await FilePicker.pickFile(type: FileType.custom, allowedExtensions: ['pdf', 'jpg', 'jpeg', 'png']);
+        if (file == null) return;
+        bytes = await file.readAsBytes();
+        name = file.name;
+      }
+      setState(() => _busy = true);
+      final a = await RndDb.instance.uploadFile(
+        bytes: Uint8List.fromList(bytes),
+        name: name,
+        kind: widget.kind,
+        department: await widget.department(),
+      );
+      widget.draft.files.add(a);
+      widget.draft.added.add(a.id);
+      widget.onChanged();
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e'.replaceFirst('Exception: ', ''))));
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  void _remove(Attachment a) {
+    widget.draft.files.remove(a);
+    if (widget.draft.added.remove(a.id)) {
+      RndDb.instance.deleteFile(a.id).catchError((Object _) {});
+    } else {
+      widget.draft.removed.add(a);
+    }
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final mine = widget.draft.of(widget.kind);
+    return Card(
+      margin: const EdgeInsets.only(top: 12),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(widget.label, style: const TextStyle(fontWeight: FontWeight.w600)),
+                Text(widget.help, style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              ]),
+            ),
+            _busy
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)),
+                  )
+                : TextButton.icon(onPressed: _add, icon: const Icon(Icons.attach_file), label: const Text('Attach')),
+          ]),
+          for (final a in mine)
+            ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              leading: Icon(a.isImage ? Icons.image_outlined : Icons.picture_as_pdf_outlined),
+              title: Text(a.name, overflow: TextOverflow.ellipsis),
+              subtitle: Text(a.sizeText),
+              onTap: () => openAttachment(context, a),
+              trailing: IconButton(icon: const Icon(Icons.close), tooltip: 'Remove', onPressed: () => _remove(a)),
+            ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// Small paper-clip line under a list item.
+String _clips(List<Attachment> files) => files.isEmpty ? '' : '  •  📎 ${files.length}';
+
+/// Attachments shown on a record the viewer cannot edit (HOD, principal…).
+Future<void> _showFiles(BuildContext context, String title, List<Attachment> files) => showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: ListView(shrinkWrap: true, children: [
+          ListTile(title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600))),
+          for (final a in files)
+            ListTile(
+              leading: Icon(a.isImage ? Icons.image_outlined : Icons.picture_as_pdf_outlined),
+              title: Text(_kindName(a.kind)),
+              subtitle: Text('${a.name} • ${a.sizeText}'),
+              onTap: () => openAttachment(context, a),
+            ),
+        ]),
+      ),
+    );
+
+String _kindName(String k) => switch (k) {
+      'frontpage' => 'Front page of the paper',
+      'uc' => 'Utilisation certificate',
+      _ => 'Proof of submission',
+    };
+
 // ---------------------------------------------------------------- Projects
 
 class ProjectsTab extends StatefulWidget {
@@ -87,7 +316,7 @@ class _ProjectsTabState extends State<ProjectsTab> {
   }
 
   void _export(List<Project> list) => shareCsv('Projects_${DateFormat('yyyyMMdd').format(DateTime.now())}.csv', [
-        ['Faculty', 'Code', 'Department', 'Title', 'Agency', 'Scheme', 'Role', 'Amount (lakh)', 'Status', 'Start', 'End', 'Notes'],
+        ['Faculty', 'Code', 'Department', 'Title', 'Agency', 'Scheme', 'Role', 'Amount (lakh)', 'Status', 'Start', 'End', 'Notes', 'Submission proof', 'Utilisation certificate'],
         for (final p in list)
           [
             p.ownerName,
@@ -102,6 +331,8 @@ class _ProjectsTabState extends State<ProjectsTab> {
             p.start == null ? '' : DateFormat('yyyy-MM-dd').format(p.start!),
             p.end == null ? '' : DateFormat('yyyy-MM-dd').format(p.end!),
             p.notes,
+            p.attachments.any((a) => a.kind == 'proof') ? 'Yes' : 'No',
+            p.attachments.any((a) => a.kind == 'uc') ? 'Yes' : 'No',
           ],
       ]);
 
@@ -178,10 +409,14 @@ class _ProjectsTabState extends State<ProjectsTab> {
                             [p.agency, if (p.scheme.isNotEmpty) p.scheme].where((x) => x.isNotEmpty).join(' • '),
                             '${p.status}${p.amountLakh > 0 ? '  •  ₹${_lakh.format(p.amountLakh)} lakh' : ''}'
                                 '${p.start == null ? '' : '  •  ${_d.format(p.start!)}${p.end == null ? '' : '–${_d.format(p.end!)}'}'}',
-                            '${p.ownerName} (${p.role})${p.department.isEmpty ? '' : ' • ${p.department}'}',
+                            '${p.ownerName} (${p.role})${p.department.isEmpty ? '' : ' • ${p.department}'}${_clips(p.attachments)}',
                           ].where((x) => x.isNotEmpty).join('\n')),
                           isThreeLine: true,
-                          onTap: _canChange(p.ownerUid) ? () => _edit(p) : null,
+                          onTap: _canChange(p.ownerUid)
+                              ? () => _edit(p)
+                              : p.attachments.isEmpty
+                                  ? null
+                                  : () => _showFiles(context, p.title, p.attachments),
                         ),
                     ]),
         );
@@ -218,6 +453,18 @@ class _ProjectFormState extends State<_ProjectForm> {
   late String _role = widget.existing?.role ?? 'PI';
   late DateTime? _start = widget.existing?.start;
   late DateTime? _end = widget.existing?.end;
+  late final _files = _FileDraft(widget.existing?.attachments ?? const []);
+  String? _dept;
+
+  Future<String> _department() async => _dept ??= widget.existing?.department ?? await _myDept();
+
+  @override
+  void dispose() {
+    _files.discard();
+    super.dispose();
+  }
+
+  bool get _sanctioned => _status == 'Sanctioned' || _status == 'Ongoing' || _status == 'Completed';
 
   Future<DateTime?> _pick(DateTime? d) => showDatePicker(
         context: context,
@@ -230,8 +477,9 @@ class _ProjectFormState extends State<_ProjectForm> {
     if (!_key.currentState!.validate()) return;
     final e = widget.existing;
     final me = Session.instance.current!;
-    final dept = e?.department ?? await _myDept();
+    final dept = await _department();
     if (!mounted) return;
+    _files.commit();
     Navigator.pop(
       context,
       Project(
@@ -249,6 +497,7 @@ class _ProjectFormState extends State<_ProjectForm> {
         amountLakh: double.tryParse(_amount.text.trim()) ?? 0,
         start: _start,
         end: _end,
+        attachments: _files.files,
       ),
     );
   }
@@ -265,7 +514,7 @@ class _ProjectFormState extends State<_ProjectForm> {
       ),
     );
     if (ok != true) return;
-    await RndDb.instance.deleteProject(widget.existing!.id!);
+    await RndDb.instance.deleteProject(widget.existing!);
     if (mounted) Navigator.pop(context);
   }
 
@@ -343,6 +592,23 @@ class _ProjectFormState extends State<_ProjectForm> {
             maxLines: 5,
             decoration: const InputDecoration(labelText: 'Notes (optional)'),
           ),
+          _AttachmentSlot(
+            label: 'Proof of submission',
+            help: 'Acknowledgement email, portal screenshot or submitted proposal (PDF or photo, up to 5 MB)',
+            kind: 'proof',
+            draft: _files,
+            department: _department,
+            onChanged: () => setState(() {}),
+          ),
+          if (_sanctioned || _files.of('uc').isNotEmpty)
+            _AttachmentSlot(
+              label: 'Utilisation certificate',
+              help: 'UC / statement of expenditure (PDF or photo, up to 5 MB)',
+              kind: 'uc',
+              draft: _files,
+              department: _department,
+              onChanged: () => setState(() {}),
+            ),
         ]),
       ),
     );
@@ -379,9 +645,12 @@ class _PublicationsTabState extends State<PublicationsTab> {
   }
 
   void _export(List<Publication> list) => shareCsv('Publications_${DateFormat('yyyyMMdd').format(DateTime.now())}.csv', [
-        ['Faculty', 'Code', 'Department', 'Type', 'Title', 'Authors', 'Journal / conference / patent office', 'Year', 'Indexing', 'Number', 'Link'],
+        ['Faculty', 'Code', 'Department', 'Type', 'Title', 'Authors', 'Journal / conference / patent office', 'Year', 'Indexing', 'Impact factor', 'Number', 'Link', 'Front page / proof attached'],
         for (final p in list)
-          [p.ownerName, p.ownerCode, p.department, p.type, p.title, p.authors, p.venue, p.year, p.indexing, p.number, p.link],
+          [
+            p.ownerName, p.ownerCode, p.department, p.type, p.title, p.authors, p.venue, p.year, p.indexing,
+            p.impactFactor ?? '', p.number, p.link, p.attachments.isEmpty ? 'No' : 'Yes',
+          ],
       ]);
 
   @override
@@ -410,6 +679,7 @@ class _PublicationsTabState extends State<PublicationsTab> {
         final journals = list.where((p) => p.type == 'Journal paper').length;
         final indexed = list.where((p) => !p.isPatent && p.indexing != 'Not indexed' && p.indexing != 'Other').length;
         final patents = list.where((p) => p.isPatent).length;
+        final ifSum = list.fold<double>(0, (a, p) => a + (p.impactFactor ?? 0));
         return Scaffold(
           appBar: AppBar(
             title: const Text('Publications & patents'),
@@ -439,6 +709,7 @@ class _PublicationsTabState extends State<PublicationsTab> {
                         ('$journals', 'journal papers'),
                         ('$indexed', 'indexed (Scopus/WoS/SCI/UGC)'),
                         ('$patents', 'patents'),
+                        if (ifSum > 0) (ifSum.toStringAsFixed(2), 'total impact factor'),
                       ]),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -461,9 +732,14 @@ class _PublicationsTabState extends State<PublicationsTab> {
                           leading: CircleAvatar(child: Icon(p.isPatent ? Icons.lightbulb_outline : Icons.article_outlined)),
                           title: Text(p.title),
                           subtitle: Text([
-                            [p.type, '${p.year}', if (!p.isPatent && p.indexing != 'Not indexed') p.indexing].join(' • '),
+                            [
+                              p.type,
+                              '${p.year}',
+                              if (!p.isPatent && p.indexing != 'Not indexed') p.indexing,
+                              if (p.impactFactor != null) 'IF ${p.impactFactor!.toStringAsFixed(3)}',
+                            ].join(' • '),
                             [p.venue, if (p.number.isNotEmpty) p.number].where((x) => x.isNotEmpty).join(' • '),
-                            '${p.ownerName}${p.department.isEmpty ? '' : ' • ${p.department}'}',
+                            '${p.ownerName}${p.department.isEmpty ? '' : ' • ${p.department}'}${_clips(p.attachments)}',
                           ].where((x) => x.isNotEmpty).join('\n')),
                           isThreeLine: true,
                           trailing: p.link.isEmpty
@@ -477,7 +753,11 @@ class _PublicationsTabState extends State<PublicationsTab> {
                                     if (u != null) launchUrl(u, mode: LaunchMode.externalApplication);
                                   },
                                 ),
-                          onTap: _canChange(p.ownerUid) ? () => _edit(p) : null,
+                          onTap: _canChange(p.ownerUid)
+                              ? () => _edit(p)
+                              : p.attachments.isEmpty
+                                  ? null
+                                  : () => _showFiles(context, p.title, p.attachments),
                         ),
                     ]),
         );
@@ -504,6 +784,17 @@ class _PubFormState extends State<_PubForm> {
   late final _number = TextEditingController(text: widget.existing?.number ?? '');
   late String _type = widget.existing?.type ?? 'Journal paper';
   late String _indexing = widget.existing?.indexing ?? 'Not indexed';
+  late final _if = TextEditingController(text: widget.existing?.impactFactor?.toString() ?? '');
+  late final _files = _FileDraft(widget.existing?.attachments ?? const []);
+  String? _dept;
+
+  Future<String> _department() async => _dept ??= widget.existing?.department ?? await _myDept();
+
+  @override
+  void dispose() {
+    _files.discard();
+    super.dispose();
+  }
 
   bool get _patent => _type.startsWith('Patent');
 
@@ -511,8 +802,9 @@ class _PubFormState extends State<_PubForm> {
     if (!_key.currentState!.validate()) return;
     final e = widget.existing;
     final me = Session.instance.current!;
-    final dept = e?.department ?? await _myDept();
+    final dept = await _department();
     if (!mounted) return;
+    _files.commit();
     Navigator.pop(
       context,
       Publication(
@@ -529,6 +821,8 @@ class _PubFormState extends State<_PubForm> {
         link: _link.text.trim(),
         number: _number.text.trim(),
         year: int.parse(_year.text.trim()),
+        impactFactor: _type == 'Journal paper' ? double.tryParse(_if.text.trim()) : null,
+        attachments: _files.files,
       ),
     );
   }
@@ -545,7 +839,7 @@ class _PubFormState extends State<_PubForm> {
       ),
     );
     if (ok != true) return;
-    await RndDb.instance.deletePub(widget.existing!.id!);
+    await RndDb.instance.deletePub(widget.existing!);
     if (mounted) Navigator.pop(context);
   }
 
@@ -598,6 +892,13 @@ class _PubFormState extends State<_PubForm> {
               items: [for (final t in kIndexing) DropdownMenuItem(value: t, child: Text(t))],
               onChanged: (v) => setState(() => _indexing = v ?? _indexing),
             ),
+          if (_type == 'Journal paper')
+            TextFormField(
+              controller: _if,
+              keyboardType: const TextInputType.numberWithOptions(decimal: true),
+              decoration: const InputDecoration(labelText: 'Journal impact factor (optional)', hintText: 'e.g. 4.632'),
+              validator: (v) => (v == null || v.trim().isEmpty || double.tryParse(v.trim()) != null) ? null : 'Enter a number',
+            ),
           TextFormField(
             controller: _year,
             keyboardType: TextInputType.number,
@@ -615,6 +916,14 @@ class _PubFormState extends State<_PubForm> {
             controller: _link,
             keyboardType: TextInputType.url,
             decoration: InputDecoration(labelText: _patent ? 'Link (optional)' : 'DOI or link (optional)'),
+          ),
+          _AttachmentSlot(
+            label: _patent ? 'Patent filing proof / certificate' : 'Front page of the paper',
+            help: 'PDF or photo of the first page, up to 5 MB',
+            kind: _patent ? 'proof' : 'frontpage',
+            draft: _files,
+            department: _department,
+            onChanged: () => setState(() {}),
           ),
         ]),
       ),

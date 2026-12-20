@@ -215,6 +215,25 @@ service cloud.firestore {
       allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
     }
 
+    // Files attached to projects and publications (kept in Firestore, split
+    // into parts). Same people as the record can see them.
+    match /rndfiles/{fid} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      allow update: if false;
+      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+
+      match /parts/{n} {
+        allow read: if canSeeRnd(get(/databases/$(database)/documents/rndfiles/$(fid)).data);
+        allow create: if signedIn()
+          && getAfter(/databases/$(database)/documents/rndfiles/$(fid)).data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if signedIn() && (isAdmin()
+          || get(/databases/$(database)/documents/rndfiles/$(fid)).data.ownerUid == request.auth.uid);
+      }
+    }
+
     // ---------------- Faculty photos ----------------
     // Admin sets anyone's; everyone can set their own.
     match /photos/{id} {

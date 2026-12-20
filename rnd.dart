@@ -4,14 +4,22 @@
 //   projects/{id}  ownerUid, ownerName, ownerCode, department, title, agency, scheme,
 //                  amountLakh, status, role, startMs, endMs, notes, createdMs, updatedMs
 //   pubs/{id}      ownerUid, ownerName, ownerCode, department, type, title, authors,
-//                  venue, year, indexing, link, number, createdMs, updatedMs
+//                  venue, year, indexing, impactFactor, link, number, createdMs, updatedMs
+//   (both carry attachments: [{id, name, mime, size, kind}])
+//   rndfiles/{id}            ownerUid, department, name, mime, size, parts
+//   rndfiles/{id}/parts/{n}  data (bytes, up to 900 KB each)
+//   Files are kept in Firestore (free plan has no Cloud Storage), up to 5 MB each.
 //
 // Who sees what (Firestore rules do the same):
 //   faculty       → only their own records
 //   HOD           → their department
 //   principal, management, admin → everyone
 
+import 'dart:typed_data';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:flutter/foundation.dart' show compute;
+import 'package:image/image.dart' as img;
 
 import 'db.dart';
 
@@ -28,12 +36,62 @@ const kPubTypes = [
 ];
 const kIndexing = ['Scopus', 'Web of Science', 'SCI/SCIE', 'UGC CARE', 'Other', 'Not indexed'];
 
+/// Largest file that can be attached.
+const kMaxFileBytes = 5 * 1024 * 1024;
+const _partBytes = 900 * 1024;
+
+/// A file attached to a project or publication.
+/// kind: 'frontpage' (paper's first page), 'proof' (submission proof / patent
+/// filing), 'uc' (utilisation certificate).
+class Attachment {
+  final String id, name, mime, kind;
+  final int size;
+  const Attachment({required this.id, required this.name, required this.mime, required this.kind, required this.size});
+
+  bool get isImage => mime.startsWith('image/');
+
+  String get sizeText => size >= 1024 * 1024
+      ? '${(size / 1024 / 1024).toStringAsFixed(1)} MB'
+      : '${(size / 1024).ceil()} KB';
+
+  Map<String, Object?> toMap() => {'id': id, 'name': name, 'mime': mime, 'kind': kind, 'size': size};
+
+  factory Attachment.fromMap(Map<String, dynamic> m) => Attachment(
+        id: (m['id'] as String?) ?? '',
+        name: (m['name'] as String?) ?? 'file',
+        mime: (m['mime'] as String?) ?? 'application/octet-stream',
+        kind: (m['kind'] as String?) ?? 'proof',
+        size: (m['size'] as num?)?.toInt() ?? 0,
+      );
+}
+
+List<Attachment> _attachmentsFrom(Object? v) =>
+    [for (final a in (v as List? ?? const [])) Attachment.fromMap(Map<String, dynamic>.from(a as Map))];
+
+String mimeFor(String name) {
+  final n = name.toLowerCase();
+  if (n.endsWith('.pdf')) return 'application/pdf';
+  if (n.endsWith('.png')) return 'image/png';
+  if (n.endsWith('.jpg') || n.endsWith('.jpeg')) return 'image/jpeg';
+  return 'application/octet-stream';
+}
+
+/// Photos of a page are made smaller (1600 px wide, JPEG) before upload.
+Uint8List shrinkImage(Uint8List raw) {
+  var image = img.decodeImage(raw);
+  if (image == null) return raw;
+  image = img.bakeOrientation(image);
+  if (image.width > 1600) image = img.copyResize(image, width: 1600, interpolation: img.Interpolation.average);
+  return Uint8List.fromList(img.encodeJpg(image, quality: 80));
+}
+
 class Project {
   final String? id;
   final String ownerUid, ownerName, ownerCode, department;
   final String title, agency, scheme, status, role, notes;
   final double amountLakh;
   final DateTime? start, end;
+  final List<Attachment> attachments;
 
   const Project({
     this.id,
@@ -50,6 +108,7 @@ class Project {
     this.amountLakh = 0,
     this.start,
     this.end,
+    this.attachments = const [],
   });
 
   Map<String, Object?> toMap() => {
@@ -66,6 +125,7 @@ class Project {
         'amountLakh': amountLakh,
         'startMs': start?.millisecondsSinceEpoch,
         'endMs': end?.millisecondsSinceEpoch,
+        'attachments': [for (final a in attachments) a.toMap()],
       };
 
   factory Project.fromMap(String id, Map<String, dynamic> m) => Project(
@@ -83,6 +143,7 @@ class Project {
         amountLakh: (m['amountLakh'] as num?)?.toDouble() ?? 0,
         start: m['startMs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['startMs'] as num).toInt()),
         end: m['endMs'] == null ? null : DateTime.fromMillisecondsSinceEpoch((m['endMs'] as num).toInt()),
+        attachments: _attachmentsFrom(m['attachments']),
       );
 }
 
@@ -91,6 +152,8 @@ class Publication {
   final String ownerUid, ownerName, ownerCode, department;
   final String type, title, authors, venue, indexing, link, number;
   final int year;
+  final double? impactFactor; // journal impact factor
+  final List<Attachment> attachments;
 
   const Publication({
     this.id,
@@ -106,6 +169,8 @@ class Publication {
     this.link = '',
     this.number = '',
     required this.year,
+    this.impactFactor,
+    this.attachments = const [],
   });
 
   bool get isPatent => type.startsWith('Patent');
@@ -123,6 +188,8 @@ class Publication {
         'link': link,
         'number': number,
         'year': year,
+        'impactFactor': impactFactor,
+        'attachments': [for (final a in attachments) a.toMap()],
       };
 
   factory Publication.fromMap(String id, Map<String, dynamic> m) => Publication(
@@ -139,6 +206,8 @@ class Publication {
         link: (m['link'] as String?) ?? '',
         number: (m['number'] as String?) ?? '',
         year: (m['year'] as num?)?.toInt() ?? DateTime.now().year,
+        impactFactor: (m['impactFactor'] as num?)?.toDouble(),
+        attachments: _attachmentsFrom(m['attachments']),
       );
 }
 
@@ -184,7 +253,12 @@ class RndDb {
     }
   }
 
-  Future<void> deleteProject(String id) => _projects.doc(id).delete();
+  Future<void> deleteProject(Project p) async {
+    for (final a in p.attachments) {
+      await deleteFile(a.id).catchError((Object _) {});
+    }
+    await _projects.doc(p.id).delete();
+  }
 
   Future<void> savePub(Publication p) async {
     final now = DateTime.now().millisecondsSinceEpoch;
@@ -195,5 +269,76 @@ class RndDb {
     }
   }
 
-  Future<void> deletePub(String id) => _pubs.doc(id).delete();
+  Future<void> deletePub(Publication p) async {
+    for (final a in p.attachments) {
+      await deleteFile(a.id).catchError((Object _) {});
+    }
+    await _pubs.doc(p.id).delete();
+  }
+
+  // ---------------- Attachments ----------------
+
+  CollectionReference<Map<String, dynamic>> get _files => _fs.collection('rndfiles');
+
+  /// Saves a file (split into parts) and returns its attachment entry.
+  Future<Attachment> uploadFile({
+    required Uint8List bytes,
+    required String name,
+    required String kind,
+    required String department,
+  }) async {
+    var data = bytes;
+    var mime = mimeFor(name);
+    var fileName = name;
+    if (mime.startsWith('image/')) {
+      data = await compute(shrinkImage, bytes);
+      mime = 'image/jpeg';
+      fileName = name.replaceAll(RegExp(r'\.(png|jpe?g)$', caseSensitive: false), '.jpg');
+    }
+    if (data.length > kMaxFileBytes) {
+      throw Exception('The file is ${(data.length / 1024 / 1024).toStringAsFixed(1)} MB. The limit is 5 MB.');
+    }
+    final uid = AppDb.instance.viewer!.uid;
+    final ref = _files.doc();
+    final parts = (data.length / _partBytes).ceil().clamp(1, 1000).toInt();
+    final batch = _fs.batch()
+      ..set(ref, {
+        'ownerUid': uid,
+        'department': department,
+        'name': fileName,
+        'mime': mime,
+        'size': data.length,
+        'parts': parts,
+        'createdMs': DateTime.now().millisecondsSinceEpoch,
+      });
+    for (var i = 0; i < parts; i++) {
+      final end = ((i + 1) * _partBytes).clamp(0, data.length).toInt();
+      batch.set(ref.collection('parts').doc('$i'), {'data': Blob(Uint8List.sublistView(data, i * _partBytes, end))});
+    }
+    await batch.commit();
+    return Attachment(id: ref.id, name: fileName, mime: mime, kind: kind, size: data.length);
+  }
+
+  /// Reads a file back.
+  Future<Uint8List> loadFile(String id) async {
+    final meta = await _files.doc(id).get();
+    final parts = (meta.data()?['parts'] as num?)?.toInt() ?? 0;
+    final chunks = await Future.wait([for (var i = 0; i < parts; i++) _files.doc(id).collection('parts').doc('$i').get()]);
+    final out = BytesBuilder(copy: false);
+    for (final c in chunks) {
+      out.add((c.data()!['data'] as Blob).bytes);
+    }
+    return out.takeBytes();
+  }
+
+  Future<void> deleteFile(String id) async {
+    final meta = await _files.doc(id).get();
+    final parts = (meta.data()?['parts'] as num?)?.toInt() ?? 0;
+    final batch = _fs.batch();
+    for (var i = 0; i < parts; i++) {
+      batch.delete(_files.doc(id).collection('parts').doc('$i'));
+    }
+    batch.delete(_files.doc(id));
+    await batch.commit();
+  }
 }
