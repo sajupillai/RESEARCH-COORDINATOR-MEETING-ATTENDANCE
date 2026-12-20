@@ -288,7 +288,8 @@ Future<List<int>> minutesPdf(Meeting m, MeetingMinutes mm, MinutesAttendance a, 
             for (var i = 0; i < actions.length; i++)
               pw.TableRow(children: [
                 cell('${i + 1}'),
-                cell(actions[i].decision.isNotEmpty ? actions[i].decision : actions[i].title),
+                cell((actions[i].decision.isNotEmpty ? actions[i].decision : actions[i].title) +
+                    (actions[i].done ? '\nDone${actions[i].doneNote.isEmpty ? '' : ': ${actions[i].doneNote}'}' : '')),
                 cell(actions[i].actionName),
                 cell(actions[i].due == null ? '-' : _dd.format(actions[i].due!)),
               ]),
@@ -694,6 +695,50 @@ class _MinutesScreenState extends State<MinutesScreen> {
     });
   }
 
+  /// Marks an action done (asking what was done) or not done.
+  Future<void> _setDone(int i, bool done) async {
+    var note = _mm.items[i].doneNote;
+    if (done) {
+      final c = TextEditingController(text: note);
+      final v = await showDialog<String>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Action taken'),
+          content: TextField(
+            controller: c,
+            autofocus: true,
+            minLines: 2,
+            maxLines: 5,
+            textCapitalization: TextCapitalization.sentences,
+            decoration: const InputDecoration(
+              labelText: 'What was done (and when)',
+              hintText: 'e.g. Purchase order placed on 12.01.2027; equipment installed',
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('Save')),
+          ],
+        ),
+      );
+      if (v == null) return;
+      note = v;
+    }
+    final cur = _collect();
+    setState(() {
+      _mm = MeetingMinutes(
+        chair: cur.chair,
+        otherMatters: cur.otherMatters,
+        preparedBy: cur.preparedBy,
+        preparedAt: cur.preparedAt,
+        items: [
+          for (var j = 0; j < cur.items.length; j++)
+            j == i ? cur.items[j].copyWith(done: done, doneNote: done ? note : '') : cur.items[j],
+        ],
+      );
+    });
+  }
+
   void _addItem() {
     final cur = _collect();
     setState(() {
@@ -839,19 +884,17 @@ class _MinutesScreenState extends State<MinutesScreen> {
                         dense: true,
                         value: _mm.items[i].done,
                         title: const Text('Action completed'),
-                        subtitle: const Text('Shown in the Action Taken Report'),
-                        onChanged: (v) => setState(() {
-                          final cur = _collect();
-                          _mm = MeetingMinutes(
-                            chair: cur.chair,
-                            otherMatters: cur.otherMatters,
-                            preparedBy: cur.preparedBy,
-                            preparedAt: cur.preparedAt,
-                            items: [
-                              for (var j = 0; j < cur.items.length; j++) j == i ? cur.items[j].copyWith(done: v ?? false) : cur.items[j],
-                            ],
-                          );
-                        }),
+                        subtitle: Text(_mm.items[i].done
+                            ? (_mm.items[i].doneNote.isEmpty ? 'Tap the pencil to add what was done' : 'Action taken: ${_mm.items[i].doneNote}')
+                            : 'Shown in the Action Taken Report'),
+                        secondary: _mm.items[i].done
+                            ? IconButton(
+                                icon: const Icon(Icons.edit_note),
+                                tooltip: 'What was done',
+                                onPressed: () => _setDone(i, true),
+                              )
+                            : null,
+                        onChanged: (v) => _setDone(i, v ?? false),
                       ),
                   ]),
                 ),
