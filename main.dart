@@ -373,12 +373,12 @@ class _PortfolioHome extends StatelessWidget {
                     Positioned(
                       right: 0,
                       top: 0,
-                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons.at(1), size: 17, color: colors.first)),
+                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons[1], size: 17, color: colors.first)),
                     ),
                     Positioned(
                       right: 2,
                       bottom: 0,
-                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons.at(2), size: 17, color: colors.last)),
+                      child: CircleAvatar(radius: 15, backgroundColor: Colors.white, child: Icon(icons[2], size: 17, color: colors.last)),
                     ),
                   ]),
                 ),
