@@ -87,7 +87,6 @@ service cloud.firestore {
       // very first account (config/app is created in the same write). Your
       // faculty code must be locked to you (codes/{code}) in the same write.
       allow create: if signedIn() && request.auth.uid == uid
-        && !exists(/databases/$(database)/documents/sk_users/$(uid))
         && (request.resource.data.facultyCode == ''
             || (getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.uid == uid
                 && getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.code == request.resource.data.facultyCode))
@@ -317,95 +316,6 @@ service cloud.firestore {
         || (signedIn() && request.resource.data.code == myCode());
       allow delete: if isAdmin()
         || (signedIn() && resource.data.code == myCode());
-    }
-
-    // ================ SpeakIt Tracker (students' daily practice) ================
-    // Students have an sk_users profile (never a CoordiNet profile). Staff use
-    // their CoordiNet account: admin / management / principal see everything,
-    // HOD their department, a mentor the classes listed in sk_staff/{uid}.
-
-    function skIsStudent() {
-      return signedIn() && exists(/databases/$(database)/documents/sk_users/$(request.auth.uid));
-    }
-
-    function skMe() {
-      return get(/databases/$(database)/documents/sk_users/$(request.auth.uid)).data;
-    }
-
-    function skAll() {
-      return role() in ['admin', 'coordinator', 'management', 'principal'];
-    }
-
-    function skHod() {
-      return role() == 'hod' && myDept() != '';
-    }
-
-    function skMyClasses() {
-      return hasProfile() && exists(/databases/$(database)/documents/sk_staff/$(request.auth.uid))
-        ? get(/databases/$(database)/documents/sk_staff/$(request.auth.uid)).data.get('classIds', [])
-        : [];
-    }
-
-    function skStaffSees(data) {
-      return skAll() || (skHod() && data.dept == myDept()) || (hasProfile() && data.classId in skMyClasses());
-    }
-
-    match /sk_users/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || skStaffSees(resource.data));
-      allow create: if signedIn() && request.auth.uid == uid
-        && !hasProfile()
-        && request.resource.data.role == 'student'
-        && getAfter(/databases/$(database)/documents/sk_regnos/$(request.resource.data.regNo)).data.uid == uid
-        && exists(/databases/$(database)/documents/sk_classes/$(request.resource.data.classId))
-        && get(/databases/$(database)/documents/sk_classes/$(request.resource.data.classId)).data.dept == request.resource.data.dept;
-      // Students change only their name and phone; admin / their HOD can move them.
-      allow update: if (signedIn() && request.auth.uid == uid
-          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name', 'phone']))
-        || isAdmin()
-        || (skHod() && resource.data.dept == myDept() && request.resource.data.dept == myDept());
-      allow delete: if isAdmin();
-    }
-
-    match /sk_regnos/{reg} {
-      allow read: if signedIn();
-      allow create: if signedIn() && !hasProfile() && request.resource.data.uid == request.auth.uid;
-      allow update: if false;
-      allow delete: if isAdmin();
-    }
-
-    match /sk_classes/{id} {
-      allow read: if signedIn();
-      allow create: if isAdmin() || (skHod() && request.resource.data.dept == myDept());
-      allow update: if isAdmin() || (skHod() && resource.data.dept == myDept() && request.resource.data.dept == myDept());
-      allow delete: if isAdmin() || (skHod() && resource.data.dept == myDept());
-    }
-
-    match /sk_staff/{uid} {
-      allow read: if signedIn() && (request.auth.uid == uid || isAdmin() || skHod());
-      allow write: if isAdmin() || skHod();
-    }
-
-    // One update per student per day: {uid}_{yyyyMMdd}. Today's or
-    // yesterday's only (no filling in old days).
-    match /sk_logs/{id} {
-      allow read: if signedIn() && (resource.data.uid == request.auth.uid || skStaffSees(resource.data));
-      allow create, update: if skIsStudent()
-        && request.resource.data.uid == request.auth.uid
-        && id == request.auth.uid + '_' + request.resource.data.date.replace('-', '')
-        && request.resource.data.classId == skMe().classId
-        && request.resource.data.dept == skMe().dept
-        && request.resource.data.regNo == skMe().regNo
-        && request.resource.data.dayMs is int
-        && request.time.toMillis() >= request.resource.data.dayMs - 21600000
-        && request.time.toMillis() < request.resource.data.dayMs + 172800000
-        && request.resource.data.minutes is int
-        && request.resource.data.minutes >= 0 && request.resource.data.minutes <= 600;
-      allow delete: if false;
-    }
-
-    match /sk_tasks/{day} {
-      allow read: if signedIn();
-      allow write: if skAll() || skHod();
     }
   }
 }
