@@ -89,8 +89,19 @@ class Reminders {
         ? _calls.where((c) => c.deadline != null && c.deadline!.isAfter(now)).take(30).toList()
         : <FundingCall>[];
 
+    // My open action items with a due date still ahead.
+    final myCode = Session.instance.current?.facultyCode ?? '';
+    final actions = <(Meeting, MinutesItem)>[
+      if (enabled && myCode.isNotEmpty)
+        for (final m in _meetings)
+          for (final it in m.minutesDoc?.items ?? const <MinutesItem>[])
+            if (it.actionCode == myCode && !it.done && it.due != null && !it.due!.isBefore(DateTime(now.year, now.month, now.day)))
+              (m, it),
+    ];
+
     // Skip the work if nothing relevant changed since last time.
     final key = [
+      ...actions.take(40).map((a) => 'a${a.$1.id}|${a.$2.title}|${a.$2.due!.millisecondsSinceEpoch}'),
       ...next.map((m) => 'm${m.id}|${m.title}|${m.venue}|${m.start.millisecondsSinceEpoch}'),
       ...calls.map((c) => 'c${c.id}|${c.title}|${c.deadline!.millisecondsSinceEpoch}|${c.applying.containsKey(uid)}'),
     ].join(';');
@@ -139,6 +150,23 @@ class Reminders {
         id++;
         if (close && same.isAfter(now) && same.isBefore(dl)) {
           await _schedule(id, same, 'Funding deadline today', '$name\nCloses at ${time.format(dl)}');
+        }
+        id++;
+      }
+
+      // Action items: 2 days before and on the due date, at 9 am.
+      id = 3000;
+      final dm = DateFormat('EEE d MMM');
+      for (final (m, it) in actions.take(40)) {
+        final due = it.due!;
+        final twoDays = DateTime(due.year, due.month, due.day - 2, 9);
+        final onDay = DateTime(due.year, due.month, due.day, 9);
+        if (twoDays.isAfter(now)) {
+          await _schedule(id, twoDays, 'Action due in 2 days', '${it.title}\nDue ${dm.format(due)} • ${m.title}');
+        }
+        id++;
+        if (onDay.isAfter(now)) {
+          await _schedule(id, onDay, 'Action due today', '${it.title}\n${m.title}');
         }
         id++;
       }

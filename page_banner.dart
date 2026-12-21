@@ -13,6 +13,9 @@ class PageColors {
   static const history = [Color(0xFF37474F), Color(0xFF78909C)];
   static const notices = [Color(0xFFEF6C00), Color(0xFFFFB300)];
   static const users = [Color(0xFF263238), Color(0xFF546E7A)];
+  static const actions = [Color(0xFFC62828), Color(0xFFEF5350)];
+  static const naac = [Color(0xFF00695C), Color(0xFF26A69A)];
+  static const institution = [Color(0xFF5D4037), Color(0xFF8D6E63)];
 }
 
 /// App bar in the page's colour, with white text and icons.

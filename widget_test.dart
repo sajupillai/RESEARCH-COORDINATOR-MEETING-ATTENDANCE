@@ -1,7 +1,11 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:faculty_attendance/actions.dart';
 import 'package:faculty_attendance/csv_utils.dart';
+import 'package:faculty_attendance/doi.dart';
+import 'package:faculty_attendance/institution.dart';
+import 'package:faculty_attendance/naac.dart';
 import 'package:faculty_attendance/db.dart';
 import 'package:faculty_attendance/screens/funding_import.dart';
 import 'package:faculty_attendance/screens/minutes_screen.dart';
@@ -227,5 +231,91 @@ void main() {
     final back = MinutesItem.fromMap(Map<String, dynamic>.from(it.toMap()));
     expect(back.done, isTrue);
     expect(back.doneNote, 'Ordered');
+  });
+
+  test('DOI is found in links and text', () {
+    expect(normalizeDoi('https://doi.org/10.1016/j.matpr.2024.01.123'), '10.1016/j.matpr.2024.01.123');
+    expect(normalizeDoi('doi: 10.1109/ACCESS.2023.1234567.'), '10.1109/ACCESS.2023.1234567');
+    expect(normalizeDoi('not a doi'), isNull);
+  });
+
+  test('CrossRef record fills the publication', () {
+    final d = parseCrossref('10.1/x', {
+      'type': 'journal-article',
+      'title': ['Modelling of a <i>DC</i> motor'],
+      'author': [
+        {'given': 'A', 'family': 'Kumar'},
+        {'given': 'B', 'family': 'Devi'},
+      ],
+      'container-title': ['Journal of Control'],
+      'published-print': {
+        'date-parts': [
+          [2024, 3]
+        ]
+      },
+      'volume': '12',
+      'issue': '3',
+      'page': '101-110',
+      'ISSN': ['1234-5678'],
+    });
+    expect(d.title, 'Modelling of a DC motor');
+    expect(d.authors, 'A Kumar, B Devi');
+    expect(d.venue, 'Journal of Control');
+    expect(d.year, 2024);
+    expect(d.number, 'Vol 12(3), pp 101-110, ISSN 1234-5678');
+    expect(d.type, 'Journal paper');
+    expect(parseCrossref('10.1/y', {'type': 'proceedings-article'}).type, 'Conference paper');
+  });
+
+  test('NAAC tables count by year', () {
+    final projects = [
+      Project(ownerUid: 'u', ownerName: 'A', title: 'P1', status: 'Sanctioned', amountLakh: 10, start: DateTime(2025, 7, 1), end: DateTime(2027, 7, 1)),
+      Project(ownerUid: 'u', ownerName: 'A', title: 'P2', status: 'Submitted', amountLakh: 5, start: DateTime(2025, 8, 1)),
+      Project(ownerUid: 'u', ownerName: 'A', title: 'P3', status: 'Completed', amountLakh: 2.5, start: DateTime(2025, 3, 1)),
+    ];
+    final pubs = [
+      const Publication(ownerUid: 'u', ownerName: 'A', title: 'J1', year: 2025, number: 'Vol 1, ISSN 2345-678X'),
+      const Publication(ownerUid: 'u', ownerName: 'A', title: 'C1', type: 'Conference paper', year: 2025),
+      const Publication(ownerUid: 'u', ownerName: 'A', title: 'Pt', type: 'Patent granted', year: 2024),
+    ];
+    final d = NaacData.build(projects, pubs, range: const YearRange(2025, 2025), teachers: 4);
+    expect(d.grants.map((p) => p.title), ['P1']); // P3 started in AY 2024-25
+    expect(d.grantLakh, 10);
+    expect(d.journals.length, 1);
+    expect(d.papersPerTeacher, '0.25');
+    expect(d.booksConf.length, 1);
+    expect(d.patents, isEmpty);
+    expect(d.journalRows()[1][6], '2345-678X');
+    expect(d.grantRows()[1][7], '2 years');
+    final all = NaacData.build(projects, pubs, range: const YearRange(2021, 2025), teachers: 4);
+    expect(all.grants.length, 2);
+    expect(all.patents.length, 1);
+  });
+
+  test('action item states', () {
+    final now = DateTime(2027, 1, 10, 12);
+    final m = Meeting(id: 'm1', title: 'HOD meeting', venue: '', start: DateTime(2027, 1, 1));
+    ActionRow row(MinutesItem it, [ActionReport? r]) => ActionRow(m, 0, it, r);
+    const base = MinutesItem(title: 'Lab manual', actionCode: 'F1', actionName: 'A Kumar');
+    expect(row(base.copyWith(due: DateTime(2027, 1, 9))).stateAt(now), ActionState.overdue);
+    expect(row(base.copyWith(due: DateTime(2027, 1, 11))).stateAt(now), ActionState.dueSoon);
+    expect(row(base.copyWith(due: DateTime(2027, 2, 11))).stateAt(now), ActionState.open);
+    expect(row(base.copyWith(done: true)).stateAt(now), ActionState.done);
+    final rep = ActionReport(
+        meetingId: 'm1', idx: 0, title: 'Lab manual', hostUid: 'h', byUid: 'u', byCode: 'F1', byName: 'A Kumar',
+        done: true, note: 'Sent', at: now);
+    expect(row(base, rep).stateAt(now), ActionState.reported);
+    expect(row(base, rep).doneNote, 'Sent');
+    // A report for an item that was renamed / reordered is ignored.
+    expect(row(base.copyWith(title: 'Other'), rep).stateAt(now), ActionState.open);
+  });
+
+  test('institution settings', () {
+    expect(Institution.fromMap(null).short, 'KIT');
+    expect(Institution.fromMap(null).usesBuiltInLetterhead, isTrue);
+    final i = Institution.fromMap({'name': 'ABC College of Engineering', 'short': 'ABC', 'city': 'Salem'});
+    expect(i.usesBuiltInLetterhead, isFalse);
+    expect(i.letterheadLabel, 'ABC letterhead');
+    expect(i.fullAddress, 'Salem');
   });
 }

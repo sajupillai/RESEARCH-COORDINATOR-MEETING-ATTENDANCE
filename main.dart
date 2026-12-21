@@ -19,7 +19,11 @@ import 'screens/history_screen.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
+import 'institution.dart';
+import 'screens/actions_screen.dart';
+import 'screens/institution_screen.dart';
 import 'screens/letterhead_screen.dart';
+import 'screens/naac_reports.dart';
 import 'screens/minutes_register.dart';
 import 'screens/page_banner.dart';
 import 'screens/reports_tab.dart';
@@ -136,6 +140,7 @@ class _HomeScreenState extends State<HomeScreen> {
       AppDb.instance.syncDepartments().catchError((Object _) {});
     }
     Reminders.instance.setEnabled(widget.user.reminders);
+    InstitutionDb.instance.start();
     MeetingSync.start();
     // Funding deadlines: phone reminders and the 🔔 list.
     _callsSub = AppDb.instance.fundingCallsStream().listen((calls) {
@@ -365,7 +370,9 @@ class _PortfolioHome extends StatelessWidget {
       _Feature('meet', 'Meetings', Icons.description, const Color(0xFF6D4C41), 'Minutes of meeting',
           'Drafted from the agenda when a meeting ends; share as PDF'),
       _Feature('meet', 'register', Icons.folder_copy, const Color(0xFF7B1E3A), 'Minutes register',
-          'All minutes on KIT letterhead with reference numbers; search by type, number, date'),
+          'All minutes on the ${InstitutionDb.instance.current.value.letterheadLabel} with reference numbers; search by type, number, date'),
+      _Feature('meet', 'actions', Icons.task_alt, const Color(0xFFC62828), 'Action items',
+          user.canHost ? 'Track actions from the minutes: owners, due dates, overdue, confirm done' : 'Your actions from the minutes; report them as done'),
       if (seesOthers)
         _Feature('meet', 'Dashboard', Icons.insights, const Color(0xFF8E24AA), 'Dashboard',
             'Attendance %, monthly trend, departments, below 75%'),
@@ -384,6 +391,8 @@ class _PortfolioHome extends StatelessWidget {
           'Proposals and sanctioned projects with proof and UC'),
       _Feature('rnd', 'Publications', Icons.menu_book, const Color(0xFF0277BD), 'Publications & patents',
           'Papers, impact factor, patents, front-page proof'),
+      _Feature('rnd', 'naac', Icons.verified_outlined, const Color(0xFF00695C), 'NAAC / NBA reports',
+          'Grants, papers per teacher, books, patents by year; Excel tables'),
       _Feature('rnd', 'R&D meetings', Icons.groups, const Color(0xFF283593), 'R&D meetings',
           'Research coordinator meetings and minutes'),
     ];
@@ -473,9 +482,19 @@ class _PortfolioHome extends StatelessWidget {
           shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14), side: BorderSide(color: f.color.withValues(alpha: 0.25))),
           child: InkWell(
             borderRadius: BorderRadius.circular(14),
-            onTap: () => f.tab == 'register'
-                ? Navigator.push(context, MaterialPageRoute(builder: (_) => const MinutesRegisterScreen()))
-                : onOpen(f.portfolio, f.tab),
+            onTap: () {
+              final Widget? page = switch (f.tab) {
+                'register' => const MinutesRegisterScreen(),
+                'actions' => const ActionsScreen(),
+                'naac' => const NaacReportsScreen(),
+                _ => null,
+              };
+              if (page != null) {
+                Navigator.push(context, MaterialPageRoute(builder: (_) => page));
+              } else {
+                onOpen(f.portfolio, f.tab);
+              }
+            },
             child: Padding(
               padding: const EdgeInsets.all(12),
               child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -565,6 +584,14 @@ class _PortfolioHome extends StatelessWidget {
             Padding(
               padding: const EdgeInsets.fromLTRB(4, 20, 4, 8),
               child: Text('Admin tools', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
+            ),
+            Card(
+              child: ListTile(
+                leading: const CircleAvatar(backgroundColor: Color(0xFF6D4C41), child: Icon(Icons.account_balance, color: Colors.white)),
+                title: const Text('Institution'),
+                subtitle: const Text('Name, short name and address used on letters, reports and reference numbers'),
+                onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const InstitutionScreen())),
+              ),
             ),
             Card(
               child: ListTile(

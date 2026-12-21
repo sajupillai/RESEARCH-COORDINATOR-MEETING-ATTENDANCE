@@ -8,6 +8,7 @@ import '../notices.dart';
 import '../reminders.dart';
 import '../session.dart';
 import 'account_screen.dart';
+import 'actions_screen.dart';
 import 'notifications_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'minutes_register.dart';
@@ -89,6 +90,11 @@ class MeetingsTabState extends State<MeetingsTab> {
         title: rnd ? 'R&D meetings' : (me == null || me.role == 'faculty' ? 'Meetings' : 'Meetings • ${me.roleLabel}'),
         colors: colors,
         actions: [
+          IconButton(
+            tooltip: 'Action items',
+            icon: const Icon(Icons.task_alt),
+            onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ActionsScreen())),
+          ),
           IconButton(
             tooltip: 'Minutes register',
             icon: const Icon(Icons.description_outlined),

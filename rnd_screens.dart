@@ -10,6 +10,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../csv_utils.dart';
 import '../db.dart';
+import '../doi.dart';
 import '../rnd.dart';
 import '../session.dart';
 import 'account_screen.dart';
@@ -785,6 +786,8 @@ class _PubFormState extends State<_PubForm> {
   late String _indexing = widget.existing?.indexing ?? 'Not indexed';
   late final _if = TextEditingController(text: widget.existing?.impactFactor?.toString() ?? '');
   late final _files = _FileDraft(widget.existing?.attachments ?? const []);
+  late final _doi = TextEditingController(text: normalizeDoi(widget.existing?.link ?? '') ?? '');
+  bool _looking = false;
   String? _dept;
 
   Future<String> _department() async => _dept ??= widget.existing?.department ?? await _myDept();
@@ -796,6 +799,33 @@ class _PubFormState extends State<_PubForm> {
   }
 
   bool get _patent => _type.startsWith('Patent');
+
+  /// Fills the form from the DOI (CrossRef). Fields already typed are replaced.
+  Future<void> _fillFromDoi() async {
+    FocusScope.of(context).unfocus();
+    setState(() => _looking = true);
+    try {
+      final d = await lookupDoi(_doi.text);
+      if (!mounted) return;
+      setState(() {
+        _type = d.type;
+        if (d.title.isNotEmpty) _title.text = d.title;
+        if (d.authors.isNotEmpty) _authors.text = d.authors;
+        if (d.venue.isNotEmpty) _venue.text = d.venue;
+        if (d.year != null) _year.text = '${d.year}';
+        if (d.number.isNotEmpty) _number.text = d.number;
+        _link.text = d.link;
+        _doi.text = d.doi;
+      });
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Filled from the DOI. Please check the details, then choose the indexing and impact factor.')));
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _looking = false);
+    }
+  }
 
   Future<void> _save() async {
     if (!_key.currentState!.validate()) return;
@@ -856,7 +886,37 @@ class _PubFormState extends State<_PubForm> {
       body: Form(
         key: _key,
         child: ListView(padding: const EdgeInsets.fromLTRB(16, 8, 16, 48), children: [
+          if (!_patent)
+            Card(
+              margin: const EdgeInsets.only(top: 8, bottom: 8),
+              color: PageColors.publications[1].withValues(alpha: 0.10),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 4, 8, 10),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _doi,
+                      keyboardType: TextInputType.url,
+                      decoration: const InputDecoration(
+                        labelText: 'DOI (fills the form for you)',
+                        hintText: 'e.g. 10.1016/j.matpr.2024.01.123',
+                      ),
+                      onSubmitted: (_) => _fillFromDoi(),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton.icon(
+                    onPressed: _looking ? null : _fillFromDoi,
+                    icon: _looking
+                        ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                        : const Icon(Icons.auto_fix_high),
+                    label: const Text('Fill'),
+                  ),
+                ]),
+              ),
+            ),
           DropdownButtonFormField<String>(
+            key: ValueKey('type-$_type'),
             initialValue: _type,
             decoration: const InputDecoration(labelText: 'Type'),
             items: [for (final t in kPubTypes) DropdownMenuItem(value: t, child: Text(t))],

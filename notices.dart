@@ -109,6 +109,7 @@ class NoticeCenter {
       if (mm != null && myCode.isNotEmpty) {
         final dd = DateFormat('d MMM');
         for (final it in mm.items.where((i) => i.actionCode == myCode)) {
+          if (it.done) continue;
           if (it.due != null && now.difference(it.due!).inDays > 7) continue;
           final t = mm.preparedAt ?? (m.updatedMs > 0 ? DateTime.fromMillisecondsSinceEpoch(m.updatedMs) : m.start);
           final overdue = it.due != null && it.due!.isBefore(now);
@@ -119,6 +120,23 @@ class NoticeCenter {
               t.isAfter(now) ? now : t,
               meetingId: m.id));
         }
+      }
+    }
+
+    // Host: actions in my meetings that are past their due date (last 14 days).
+    for (final m in meetings) {
+      if (m.hostUid != user?.uid) continue;
+      final mm = m.minutesDoc;
+      if (mm == null) continue;
+      final dd = DateFormat('d MMM');
+      for (final it in mm.items) {
+        if (!it.hasAction || it.done || it.due == null) continue;
+        final end = DateTime(it.due!.year, it.due!.month, it.due!.day, 23, 59);
+        if (!end.isBefore(now) || now.difference(end).inDays > 14) continue;
+        if (it.actionCode.isNotEmpty && it.actionCode == user?.facultyCode) continue; // already listed above
+        out.add(Notice(NoticeKind.action, 'Overdue: ${it.title}', '${it.actionName} • was due ${dd.format(it.due!)}\n${m.title}',
+            end.add(const Duration(minutes: 1)),
+            meetingId: m.id));
       }
     }
 

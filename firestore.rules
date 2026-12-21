@@ -147,6 +147,12 @@ service cloud.firestore {
       }
     }
 
+    // Institution name, short name and address (admin sets them).
+    match /config/institution {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     match /config/migration {
       allow read: if signedIn();
       allow write: if isAdmin();
@@ -235,6 +241,22 @@ service cloud.firestore {
     match /meetingPhotos/{id} {
       allow read: if isAdmin();
       allow write: if false;
+    }
+
+    // ---------------- Action items ----------------
+    // The person named in the minutes reports progress on their action;
+    // the host of that meeting (and admin / management) can read it.
+    match /actreports/{id} {
+      allow read: if viewAll()
+        || (signedIn() && (resource.data.byUid == request.auth.uid || resource.data.hostUid == request.auth.uid));
+      allow create, update: if signedIn() && myCode() != ''
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byCode == myCode()
+        && request.resource.data.idx is int
+        && id == request.resource.data.meetingId + '_' + string(request.resource.data.idx)
+        && request.resource.data.hostUid == meeting(request.resource.data.meetingId).hostUid
+        && meeting(request.resource.data.meetingId).minutesDoc.items[request.resource.data.idx].actionCode == myCode();
+      allow delete: if false;
     }
 
     // ---------------- Funding calls ----------------

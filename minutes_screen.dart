@@ -11,6 +11,7 @@ import 'package:pdf/pdf.dart';
 import 'package:pdf/widgets.dart' as pw;
 import 'package:share_plus/share_plus.dart';
 
+import '../institution.dart';
 import '../db.dart';
 import '../rnd.dart' show shrinkImage;
 import '../session.dart';
@@ -106,13 +107,16 @@ String _safe(String s) => s
     .replaceAll(RegExp(r'[^\x09\x0A\x0D\x20-\x7E\xA0-\xFF]'), '?');
 
 /// The letterhead for a letter: the version saved with the meeting (so old
-/// letters never change), or the built-in KIT letterhead (version 0).
+/// letters never change), or the built-in letterhead (version 0).
 Future<(pw.MemoryImage?, pw.MemoryImage?)> _letterhead(int version) async {
   try {
     if (version > 0) {
       final (h, f) = await AppDb.instance.letterheadImages(version);
       if (h != null) return (pw.MemoryImage(h), f == null ? null : pw.MemoryImage(f));
     }
+    // The built-in letterhead is KIT's; another institution gets a plain
+    // heading with its name until it uploads its own letterhead.
+    if (!InstitutionDb.instance.current.value.usesBuiltInLetterhead) return (null, null);
     final h = await rootBundle.load('assets/letterhead/header.png');
     final f = await rootBundle.load('assets/letterhead/footer.png');
     return (pw.MemoryImage(h.buffer.asUint8List()), pw.MemoryImage(f.buffer.asUint8List()));
@@ -137,8 +141,12 @@ pw.MultiPage letterheadPages({
       if (header != null)
         pw.Image(header, width: 515)
       else ...[
-        pw.Text('KIT - Kalaignarkarunanidhi Institute of Technology',
+        pw.Text(_safe(InstitutionDb.instance.current.value.name),
+            textAlign: pw.TextAlign.center,
             style: pw.TextStyle(fontSize: 14, fontWeight: pw.FontWeight.bold, color: maroon)),
+        if (InstitutionDb.instance.current.value.fullAddress.isNotEmpty)
+          pw.Text(_safe(InstitutionDb.instance.current.value.fullAddress),
+              textAlign: pw.TextAlign.center, style: const pw.TextStyle(fontSize: 9, color: grey)),
         pw.SizedBox(height: 4),
         pw.Container(height: 1.2, color: maroon),
       ],

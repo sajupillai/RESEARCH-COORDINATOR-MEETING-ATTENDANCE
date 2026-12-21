@@ -7,6 +7,7 @@ import 'package:pdf/widgets.dart' as pw;
 import 'package:printing/printing.dart';
 
 import '../db.dart';
+import '../institution.dart';
 import '../session.dart';
 import '../csv_utils.dart';
 import 'letterhead_screen.dart';
@@ -277,7 +278,7 @@ class _MinutesRegisterScreenState extends State<MinutesRegisterScreen> {
             PageBanner(
               icon: Icons.description,
               colors: _registerColors,
-              text: 'Minutes of every meeting you can see, on the KIT letterhead with a reference number. '
+              text: 'Minutes of every meeting you can see, on the ${InstitutionDb.instance.current.value.letterheadLabel} with a reference number. '
                   'Search by reference number or title, filter by meeting type and date.',
               figures: [
                 ('${all.length}', 'minutes'),
