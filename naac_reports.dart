@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
 import '../csv_utils.dart';
@@ -116,8 +117,8 @@ class _NaacReportsScreenState extends State<NaacReportsScreen> {
               Text('$count', style: TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: color)),
               TextButton.icon(
                 onPressed: count == 0 ? null : onExport,
-                icon: const Icon(Icons.table_view, size: 18),
-                label: const Text('Excel'),
+                icon: Icon(kIsWeb ? Icons.download : Icons.table_view, size: 18),
+                label: Text(kIsWeb ? 'Download' : 'Excel'),
               ),
             ]),
           ]),
@@ -197,8 +198,8 @@ class _NaacReportsScreenState extends State<NaacReportsScreen> {
                       child: Text('Teachers: ${_teachers == 0 ? 'tap to enter' : _teachers}  ✎'),
                     ),
                     trailing: IconButton(
-                      tooltip: 'Export summary (Excel)',
-                      icon: const Icon(Icons.table_view),
+                      tooltip: kIsWeb ? 'Download summary (Excel)' : 'Share summary (Excel)',
+                      icon: Icon(kIsWeb ? Icons.download : Icons.table_view),
                       onPressed: () => _share('Summary', summary),
                     ),
                   ),

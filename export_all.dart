@@ -11,6 +11,7 @@ import 'package:share_plus/share_plus.dart';
 
 import 'csv_utils.dart';
 import 'db.dart';
+import 'download.dart';
 import 'rnd.dart';
 import 'session.dart';
 
@@ -116,10 +117,12 @@ Future<int> downloadAllData() async {
           'Each .csv file opens in Excel. Attached PDFs and photos are listed by name; open them in the app.\n'));
   final bytes = Uint8List.fromList(ZipEncoder().encodeBytes(zip));
   final name = 'CoordiNet_all_data_${DateFormat('yyyy-MM-dd').format(DateTime.now())}.zip';
-  await SharePlus.instance.share(ShareParams(
+  if (!downloadBytes(bytes, name, 'application/zip')) {
+   await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: 'application/zip', name: name)],
     fileNameOverrides: [name],
     subject: 'CoordiNet – all data',
-  ));
+   ));
+  }
   return users.length + faculty.length + meetings.length + att.length + calls.length + projects.length + pubs.length;
 }

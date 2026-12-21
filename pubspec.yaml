@@ -31,6 +31,7 @@ dependencies:
   shared_preferences: ^2.5.6 # Remembers the fingerprint-lock setting on this phone
   share_plus: ^13.3.1        # Share exported CSV via WhatsApp / Gmail / Drive
   intl: ^0.20.2              # Date formatting
+  web: ^1.1.1                # Download files in the web version
   http: ^1.6.0               # DOI look-up (CrossRef)
 
 dev_dependencies:

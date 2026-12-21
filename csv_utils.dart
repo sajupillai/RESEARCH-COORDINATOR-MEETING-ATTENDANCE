@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:share_plus/share_plus.dart';
 
 import 'db.dart';
+import 'download.dart';
 
 String _esc(Object? v) {
   final s = (v ?? '').toString();
@@ -22,6 +23,8 @@ Future<void> shareCsv(String fileName, List<List<Object?>> rows,
   final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9 _.\-]'), '_');
   // BOM so Excel shows non-English names correctly.
   final bytes = Uint8List.fromList(utf8.encode('\uFEFF${toCsv(rows)}'));
+  // Web version (laptop): download the file. Phone: share it.
+  if (downloadBytes(bytes, safe, 'text/csv')) return;
   await SharePlus.instance.share(ShareParams(
     files: [XFile.fromData(bytes, mimeType: 'text/csv', name: safe)],
     fileNameOverrides: [safe],
