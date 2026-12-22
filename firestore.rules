@@ -296,9 +296,11 @@ service cloud.firestore {
       allow create: if signedIn() && uid == request.auth.uid
         && request.resource.data.ownerUid == request.auth.uid
         && (request.resource.data.department == myDept() || isAdmin());
+      // The department stays as it was, or follows the person's faculty record.
       allow update: if (signedIn() && uid == request.auth.uid
           && request.resource.data.ownerUid == request.auth.uid
-          && request.resource.data.department == resource.data.department) || isAdmin();
+          && (request.resource.data.department == resource.data.department
+            || request.resource.data.department == myDept())) || isAdmin();
       allow delete: if (signedIn() && uid == request.auth.uid) || isAdmin();
     }
 

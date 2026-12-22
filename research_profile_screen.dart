@@ -375,11 +375,10 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
   }
 
   /// Saves straight after a successful refresh, so nobody forgets to.
+  /// A failure is shown (not hidden), so the person knows it did not save.
   Future<void> _autoSave() async {
-    try {
-      final dept = await AppDb.instance.myDepartment();
-      await ResearchDb.instance.save(_build(dept));
-    } catch (_) {}
+    final dept = await AppDb.instance.myDepartment();
+    await ResearchDb.instance.save(_build(dept));
   }
 
   Future<void> _refresh() async {

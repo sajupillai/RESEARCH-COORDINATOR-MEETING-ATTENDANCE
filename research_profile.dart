@@ -11,6 +11,7 @@
 // the numbers, so faculty type them. OpenAlex (free) is read automatically
 // from the ORCID iD.
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -284,8 +285,19 @@ class ResearchDb {
       ..sort((a, b) => b.bestCitations.compareTo(a.bestCitations)));
   }
 
-  Future<void> save(ResearchProfile p) =>
-      _col.doc(p.ownerUid).set(p.toMap()).timeout(const Duration(seconds: 10), onTimeout: () {});
+  /// Saves the profile. A refusal by the server is reported; if there is no
+  /// internet the save waits on the phone and is sent later.
+  Future<void> save(ResearchProfile p) async {
+    try {
+      await _col.doc(p.ownerUid).set(p.toMap()).timeout(const Duration(seconds: 10));
+    } on TimeoutException {
+      // Offline: queued and sent when the connection returns.
+    } on FirebaseException catch (e) {
+      throw e.code == 'permission-denied'
+          ? 'Could not save: not allowed. Ask the admin to check your department in App users & roles.'
+          : 'Could not save: ${e.message ?? e.code}';
+    }
+  }
 
   Future<String> openAlexKey() async {
     try {
