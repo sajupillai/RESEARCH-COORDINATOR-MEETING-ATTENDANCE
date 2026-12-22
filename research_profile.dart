@@ -268,7 +268,8 @@ class ResearchDb {
 
   /// Profiles this user may see: all (management), their department (HOD),
   /// or only their own.
-  Stream<List<ResearchProfile>> allStream() async* {
+  /// [fresh]: read from the server now instead of the phone's copy.
+  Stream<List<ResearchProfile>> allStream({bool fresh = false}) async* {
     final v = AppDb.instance.viewer;
     Query<Map<String, dynamic>> q = _col;
     if (v == null) {
@@ -281,8 +282,14 @@ class ResearchDb {
     } else {
       q = q.where('ownerUid', isEqualTo: v.uid);
     }
-    yield* q.snapshots().map((s) => [for (final d in s.docs) ResearchProfile.fromMap(d.data())]
-      ..sort((a, b) => b.bestCitations.compareTo(a.bestCitations)));
+    List<ResearchProfile> sorted(QuerySnapshot<Map<String, dynamic>> s) =>
+        [for (final d in s.docs) ResearchProfile.fromMap(d.data())]..sort((a, b) => b.bestCitations.compareTo(a.bestCitations));
+    if (fresh) {
+      try {
+        yield sorted(await q.get(const GetOptions(source: Source.server)));
+      } catch (_) {}
+    }
+    yield* q.snapshots().map(sorted);
   }
 
   /// Saves the profile. A refusal by the server is reported; if there is no

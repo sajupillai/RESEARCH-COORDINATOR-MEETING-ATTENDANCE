@@ -32,7 +32,13 @@ class ResearchProfilesScreen extends StatefulWidget {
 }
 
 class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
-  late final Stream<List<ResearchProfile>> _all = ResearchDb.instance.allStream();
+  late Stream<List<ResearchProfile>> _all = ResearchDb.instance.allStream();
+
+  /// Loads the list again from the server.
+  Future<void> _reload() async {
+    setState(() => _all = ResearchDb.instance.allStream(fresh: true));
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+  }
   String _filter = '';
 
   Future<void> _setKey() async {
@@ -97,6 +103,7 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
     final seesOthers = AppDb.instance.viewer?.seesOthers ?? false;
     return Scaffold(
       appBar: colouredAppBar(title: 'Research profiles', colors: colors, actions: [
+        IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: _reload),
         if (me.isAdmin)
           PopupMenuButton<String>(
             onSelected: (v) => v == 'scopus' ? _setScopusKey() : _setKey(),
@@ -121,7 +128,9 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
           final hs = withData.map((p) => p.bestH).where((h) => h > 0).toList();
           final avgH = hs.isEmpty ? 0.0 : hs.reduce((a, b) => a + b) / hs.length;
           final stale = withData.where((p) => p.isStale(DateTime.now())).length;
-          return ListView(padding: const EdgeInsets.only(bottom: 40), children: [
+          return RefreshIndicator(
+            onRefresh: _reload,
+            child: ListView(physics: const AlwaysScrollableScrollPhysics(), padding: const EdgeInsets.only(bottom: 40), children: [
             PageBanner(
               icon: Icons.school,
               colors: colors,
@@ -172,7 +181,8 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
                 ),
               for (var i = 0; i < shown.length; i++) _ProfileTile(rank: i + 1, p: shown[i]),
             ],
-          ]);
+          ]),
+          );
         },
       ),
     );
