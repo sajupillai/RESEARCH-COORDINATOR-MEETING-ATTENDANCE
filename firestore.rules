@@ -302,6 +302,12 @@ service cloud.firestore {
       allow delete: if (signedIn() && uid == request.auth.uid) || isAdmin();
     }
 
+    // Elsevier (Scopus) API key for "Refresh from Scopus" (admin sets it).
+    match /config/scopus {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     // Free OpenAlex API key for "Refresh from ORCID" (admin sets it).
     match /config/openalex {
       allow read: if signedIn();

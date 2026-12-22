@@ -346,4 +346,29 @@ void main() {
     expect(ResearchProfile.fromMap(p.toMap()).scholarCitations, 400);
     expect(profileRows([p])[1][1], 'A');
   });
+
+  test('Scopus author answer', () {
+    final s = parseScopusAuthor({
+      'author-retrieval-response': [
+        {
+          'coredata': {'citation-count': '512', 'cited-by-count': '480', 'document-count': '37', 'orcid': '0000-0002-1825-0097'},
+          'h-index': '11',
+          'author-profile': {
+            'preferred-name': {'given-name': 'Saju', 'surname': 'S'}
+          },
+        }
+      ]
+    });
+    expect(s.citations, 512);
+    expect(s.hIndex, 11);
+    expect(s.documents, 37);
+    expect(s.name, 'Saju S');
+    expect(s.orcid, '0000-0002-1825-0097');
+    const p = ResearchProfile(ownerUid: 'u', ownerName: 'A', scopusId: '57212345678');
+    final q = p.withScopus(s);
+    expect(q.scopusCitations, 512);
+    expect(q.scopusDocs, 37);
+    expect(q.orcid, '0000-0002-1825-0097');
+    expect(() => parseScopusAuthor({}), throwsA(isA<String>()));
+  });
 }

@@ -21,7 +21,8 @@ import 'db.dart';
 class ResearchProfile {
   final String ownerUid, ownerName, department;
   final String scopusId, scholarUrl, rgUrl, orcid, wosId;
-  final int? scopusCitations, scopusH;
+  final int? scopusCitations, scopusH, scopusDocs;
+  final DateTime? scopusUpdated;
   final int? scholarCitations, scholarH, scholarI10;
   final int? rgCitations;
   final int? oaCitations, oaH, oaI10, oaWorks;
@@ -39,6 +40,8 @@ class ResearchProfile {
     this.wosId = '',
     this.scopusCitations,
     this.scopusH,
+    this.scopusDocs,
+    this.scopusUpdated,
     this.scholarCitations,
     this.scholarH,
     this.scholarI10,
@@ -82,6 +85,8 @@ class ResearchProfile {
         'wosId': wosId,
         'scopusCitations': scopusCitations,
         'scopusH': scopusH,
+        'scopusDocs': scopusDocs,
+        'scopusUpdatedMs': scopusUpdated?.millisecondsSinceEpoch,
         'scholarCitations': scholarCitations,
         'scholarH': scholarH,
         'scholarI10': scholarI10,
@@ -109,6 +114,8 @@ class ResearchProfile {
       wosId: s('wosId'),
       scopusCitations: n('scopusCitations'),
       scopusH: n('scopusH'),
+      scopusDocs: n('scopusDocs'),
+      scopusUpdated: t('scopusUpdatedMs'),
       scholarCitations: n('scholarCitations'),
       scholarH: n('scholarH'),
       scholarI10: n('scholarI10'),
@@ -133,6 +140,8 @@ class ResearchProfile {
         wosId: wosId,
         scopusCitations: scopusCitations,
         scopusH: scopusH,
+        scopusDocs: scopusDocs,
+        scopusUpdated: scopusUpdated,
         scholarCitations: scholarCitations,
         scholarH: scholarH,
         scholarI10: scholarI10,
@@ -144,6 +153,59 @@ class ResearchProfile {
         oaUpdated: DateTime.now(),
         updated: DateTime.now(),
       );
+}
+
+extension ScopusUpdate on ResearchProfile {
+  ResearchProfile withScopus(ScopusStats s) => ResearchProfile(
+        ownerUid: ownerUid,
+        ownerName: ownerName,
+        department: department,
+        scopusId: scopusId,
+        scholarUrl: scholarUrl,
+        rgUrl: rgUrl,
+        orcid: orcid.isEmpty ? s.orcid : orcid,
+        wosId: wosId,
+        scopusCitations: s.citations,
+        scopusH: s.hIndex,
+        scopusDocs: s.documents,
+        scopusUpdated: DateTime.now(),
+        scholarCitations: scholarCitations,
+        scholarH: scholarH,
+        scholarI10: scholarI10,
+        rgCitations: rgCitations,
+        oaCitations: oaCitations,
+        oaH: oaH,
+        oaI10: oaI10,
+        oaWorks: oaWorks,
+        oaUpdated: oaUpdated,
+        updated: DateTime.now(),
+      );
+}
+
+class ScopusStats {
+  final int citations, hIndex, documents;
+  final String name, orcid;
+  const ScopusStats({required this.citations, required this.hIndex, required this.documents, this.name = '', this.orcid = ''});
+}
+
+/// Reads Elsevier's Author Retrieval answer (view=METRICS or ENHANCED).
+ScopusStats parseScopusAuthor(Map<String, dynamic> body) {
+  int toInt(Object? v) => v is num ? v.toInt() : int.tryParse('${v ?? ''}'.trim()) ?? 0;
+  var r = body['author-retrieval-response'];
+  if (r is List) r = r.isEmpty ? null : r.first;
+  if (r is! Map) throw 'Scopus returned no author for this ID.';
+  final core = (r['coredata'] as Map?) ?? const {};
+  final profile = (r['author-profile'] as Map?) ?? const {};
+  final pref = (profile['preferred-name'] as Map?) ?? const {};
+  final name = [pref['given-name'], pref['surname']].where((x) => x != null && '$x'.isNotEmpty).join(' ');
+  final orcid = '${core['orcid'] ?? ''}';
+  return ScopusStats(
+    citations: toInt(core['citation-count'] ?? core['cited-by-count']),
+    hIndex: toInt(r['h-index']),
+    documents: toInt(core['document-count']),
+    name: name,
+    orcid: orcid.isEmpty ? '' : (normalizeOrcid(orcid) ?? ''),
+  );
 }
 
 /// "https://orcid.org/0000-0002-1825-0097", "0000 0002 1825 0097" → "0000-0002-1825-0097".
@@ -193,6 +255,7 @@ class ResearchDb {
   FirebaseFirestore get _fs => FirebaseFirestore.instance;
   CollectionReference<Map<String, dynamic>> get _col => _fs.collection('rprofiles');
   DocumentReference<Map<String, dynamic>> get _keyDoc => _fs.collection('config').doc('openalex');
+  DocumentReference<Map<String, dynamic>> get _scopusDoc => _fs.collection('config').doc('scopus');
 
   Future<ResearchProfile?> load(String uid) async {
     final d = await _col.doc(uid).get();
@@ -234,6 +297,48 @@ class ResearchDb {
 
   Future<void> setOpenAlexKey(String key) => _keyDoc.set({'key': key.trim()});
 
+  /// Elsevier (Scopus) API key and optional institution token.
+  Future<(String key, String token)> scopusKey() async {
+    try {
+      final d = (await _scopusDoc.get()).data() ?? const {};
+      return (((d['key'] as String?) ?? '').trim(), ((d['token'] as String?) ?? '').trim());
+    } catch (_) {
+      return ('', '');
+    }
+  }
+
+  Future<void> setScopusKey(String key, String token) => _scopusDoc.set({'key': key.trim(), 'token': token.trim()});
+
+  /// Citations, h-index and document count from Scopus, by Scopus Author ID.
+  Future<ScopusStats> fetchScopus(String scopusIdInput) async {
+    final id = normalizeScopusId(scopusIdInput);
+    if (!RegExp(r'^\d{6,15}$').hasMatch(id)) throw 'Enter your Scopus Author ID (the number in your Scopus profile link).';
+    final (key, token) = await scopusKey();
+    if (key.isEmpty) throw 'Scopus is not set up yet. Ask the admin to add the Elsevier API key (Research profiles → ⋮ → Scopus key).';
+    final uri = Uri.https('api.elsevier.com', '/content/author/author_id/$id', {'view': 'METRICS'});
+    final http.Response res;
+    try {
+      res = await http.get(uri, headers: {
+        'X-ELS-APIKey': key,
+        if (token.isNotEmpty) 'X-ELS-Insttoken': token,
+        'Accept': 'application/json',
+      }).timeout(const Duration(seconds: 20));
+    } catch (_) {
+      throw 'Could not reach Scopus. Check the internet and try again.';
+    }
+    if (res.statusCode == 401 || res.statusCode == 403) {
+      throw token.isEmpty
+          ? 'Scopus refused access. Try again on the college Wi-Fi, or ask the admin to add the institution token from Elsevier.'
+          : 'Scopus refused access. The API key or institution token may be wrong or not yet activated.';
+    }
+    if (res.statusCode == 404) throw 'No Scopus author with this ID.';
+    if (res.statusCode == 429) throw 'Scopus weekly limit reached. Try again next week.';
+    if (res.statusCode != 200) throw 'Scopus did not answer (error ${res.statusCode}). Try again later.';
+    final body = jsonDecode(utf8.decode(res.bodyBytes));
+    if (body is! Map) throw 'Unexpected answer from Scopus.';
+    return parseScopusAuthor(Map<String, dynamic>.from(body));
+  }
+
   /// Citations, h-index and i10-index from OpenAlex, found by ORCID iD.
   Future<OpenAlexStats> fetchOpenAlex(String orcidInput) async {
     final orcid = normalizeOrcid(orcidInput);
@@ -265,7 +370,7 @@ class ResearchDb {
 /// Excel rows for the research profiles report.
 List<List<Object?>> profileRows(List<ResearchProfile> list) => [
       [
-        'S.No', 'Name', 'Department', 'Scopus Author ID', 'Scopus citations', 'Scopus h-index',
+        'S.No', 'Name', 'Department', 'Scopus Author ID', 'Scopus citations', 'Scopus h-index', 'Scopus documents',
         'Google Scholar citations', 'Scholar h-index', 'Scholar i10-index', 'ResearchGate citations',
         'OpenAlex citations', 'OpenAlex h-index', 'OpenAlex i10-index', 'ORCID iD', 'Web of Science ID',
         'Google Scholar link', 'ResearchGate link', 'Last updated',
@@ -275,7 +380,7 @@ List<List<Object?>> profileRows(List<ResearchProfile> list) => [
           final p = list[i];
           String d(DateTime? t) => t == null ? '' : '${t.day.toString().padLeft(2, '0')}.${t.month.toString().padLeft(2, '0')}.${t.year}';
           return [
-            i + 1, p.ownerName, p.department, p.scopusId, p.scopusCitations, p.scopusH,
+            i + 1, p.ownerName, p.department, p.scopusId, p.scopusCitations, p.scopusH, p.scopusDocs,
             p.scholarCitations, p.scholarH, p.scholarI10, p.rgCitations,
             p.oaCitations, p.oaH, p.oaI10, p.orcid, p.wosId, p.scholarUrl, p.rgUrl, d(p.updated),
           ];

@@ -58,6 +58,38 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('OpenAlex key saved.')));
   }
 
+  Future<void> _setScopusKey() async {
+    final (key, token) = await ResearchDb.instance.scopusKey();
+    if (!mounted) return;
+    final k = TextEditingController(text: key);
+    final t = TextEditingController(text: token);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Scopus (Elsevier) API key'),
+        content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Register at dev.elsevier.com with your institution email and create an API key. '
+              'Scopus data is given only to institutions that subscribe to Scopus.'),
+          TextField(controller: k, decoration: const InputDecoration(labelText: 'API key')),
+          TextField(
+            controller: t,
+            decoration: const InputDecoration(
+              labelText: 'Institution token (optional)',
+              helperText: 'From Elsevier support; lets it work outside the college Wi-Fi.',
+            ),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ResearchDb.instance.setScopusKey(k.text, t.text);
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Scopus key saved.')));
+  }
+
   @override
   Widget build(BuildContext context) {
     const colors = PageColors.publications;
@@ -67,8 +99,11 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
       appBar: colouredAppBar(title: 'Research profiles', colors: colors, actions: [
         if (me.isAdmin)
           PopupMenuButton<String>(
-            onSelected: (_) => _setKey(),
-            itemBuilder: (_) => const [PopupMenuItem(value: 'key', child: Text('OpenAlex key'))],
+            onSelected: (v) => v == 'scopus' ? _setScopusKey() : _setKey(),
+            itemBuilder: (_) => const [
+              PopupMenuItem(value: 'key', child: Text('OpenAlex key')),
+              PopupMenuItem(value: 'scopus', child: Text('Scopus key')),
+            ],
           ),
       ]),
       body: StreamBuilder<List<ResearchProfile>>(
@@ -212,7 +247,7 @@ class _MetricsRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
         if (p.scopusCitations != null || p.scopusH != null)
-          _box('Scopus', _scopusColor, [('Citations', p.scopusCitations), ('h', p.scopusH)]),
+          _box('Scopus', _scopusColor, [('Citations', p.scopusCitations), ('h', p.scopusH), ('Docs', p.scopusDocs)]),
         if (p.scholarCitations != null || p.scholarH != null)
           _box('Google Scholar', _scholarColor, [('Citations', p.scholarCitations), ('h', p.scholarH), ('i10', p.scholarI10)]),
         if (p.rgCitations != null) _box('ResearchGate', _rgColor, [('Citations', p.rgCitations)]),
@@ -304,6 +339,8 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
   late final _orcid = TextEditingController(text: _e?.orcid ?? '');
   late final _wos = TextEditingController(text: _e?.wosId ?? '');
   OpenAlexStats? _oa;
+  ScopusStats? _sc;
+  bool _fetchingScopus = false;
   bool _fetching = false;
   bool _saving = false;
 
@@ -320,6 +357,8 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
       wosId: _wos.text.trim(),
       scopusCitations: parseCount(_scopusCit.text),
       scopusH: parseCount(_scopusH.text),
+      scopusDocs: _e?.scopusDocs,
+      scopusUpdated: _e?.scopusUpdated,
       scholarCitations: parseCount(_scholarCit.text),
       scholarH: parseCount(_scholarH.text),
       scholarI10: parseCount(_scholarI10.text),
@@ -331,7 +370,8 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
       oaUpdated: _e?.oaUpdated,
       updated: DateTime.now(),
     );
-    return _oa == null ? base : base.withOpenAlex(_oa!);
+    final withOa = _oa == null ? base : base.withOpenAlex(_oa!);
+    return _sc == null ? withOa : withOa.withScopus(_sc!);
   }
 
   Future<void> _refresh() async {
@@ -350,6 +390,28 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     } finally {
       if (mounted) setState(() => _fetching = false);
+    }
+  }
+
+  Future<void> _refreshScopus() async {
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => _fetchingScopus = true);
+    try {
+      final s = await ResearchDb.instance.fetchScopus(_scopusId.text);
+      setState(() {
+        _sc = s;
+        _scopusId.text = normalizeScopusId(_scopusId.text);
+        _scopusCit.text = '${s.citations}';
+        _scopusH.text = '${s.hIndex}';
+        if (_orcid.text.trim().isEmpty && s.orcid.isNotEmpty) _orcid.text = s.orcid;
+      });
+      messenger.showSnackBar(SnackBar(
+          content: Text('Scopus${s.name.isEmpty ? '' : ' (${s.name})'}: ${s.citations} citations, '
+              'h-index ${s.hIndex}, ${s.documents} documents. Tap Save.')));
+    } catch (e) {
+      messenger.showSnackBar(SnackBar(content: Text('$e')));
+    } finally {
+      if (mounted) setState(() => _fetchingScopus = false);
     }
   }
 
@@ -435,8 +497,28 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
             ),
           ]),
         ]),
-        _section('Scopus', _scopusColor, 'Author ID is in your Scopus author page link (authorId=…).', [
+        _section('Scopus', _scopusColor, 'Author ID is in your Scopus author page link (authorId=…). Refresh fills the numbers automatically.', [
           TextField(controller: _scopusId, decoration: const InputDecoration(labelText: 'Scopus Author ID or link')),
+          const SizedBox(height: 8),
+          Row(children: [
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: _scopusColor),
+              onPressed: _fetchingScopus ? null : _refreshScopus,
+              icon: _fetchingScopus
+                  ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.sync),
+              label: const Text('Refresh from Scopus'),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                _sc != null
+                    ? '${_sc!.documents} documents'
+                    : (_e?.scopusUpdated != null ? 'Last: ${DateFormat('d MMM yyyy').format(_e!.scopusUpdated!)}' : 'Or type the numbers below'),
+                style: const TextStyle(fontSize: 12.5),
+              ),
+            ),
+          ]),
           Row(children: [_num(_scopusCit, 'Citations'), const SizedBox(width: 12), _num(_scopusH, 'h-index')]),
         ]),
         _section('Google Scholar', _scholarColor, 'Open your Scholar profile, copy the link, and the numbers in the "Cited by" box.', [
