@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_lock.dart';
+import 'campus_photo.dart';
 import 'login_log.dart';
 import 'notices.dart';
 import 'reminders.dart';
@@ -42,6 +43,7 @@ Future<void> main() async {
   } else {
     try {
       if (Firebase.apps.isEmpty) await Firebase.initializeApp(options: options);
+      CampusPhoto.instance.start();
     } catch (e) {
       problem = 'Firebase could not start: $e';
     }

@@ -6,6 +6,8 @@ import 'package:faculty_attendance/csv_utils.dart';
 import 'package:faculty_attendance/doi.dart';
 import 'package:faculty_attendance/institution.dart';
 import 'package:faculty_attendance/login_log.dart';
+import 'package:faculty_attendance/campus_photo.dart';
+import 'package:image/image.dart' as img;
 import 'package:faculty_attendance/naac.dart';
 import 'package:faculty_attendance/research_profile.dart';
 import 'package:faculty_attendance/db.dart';
@@ -408,5 +410,16 @@ void main() {
     expect(loginDurationText(out.length), '2 h 35 m');
     expect(loginDurationText(Duration.zero), 'under 1 m');
     expect(LoginSession.fromMap('x', {'uid': 'u', 'name': 'N', 'inMs': 5}).platform, '');
+  });
+
+  test('college photo is shrunk to fit one document', () {
+    final big = img.Image(width: 2400, height: 1600);
+    img.fill(big, color: img.ColorRgb8(30, 120, 200));
+    final out = shrinkCampusPhoto(Uint8List.fromList(img.encodePng(big)));
+    final back = img.decodeJpg(out)!;
+    expect(back.width, 1080);
+    expect(back.height, 720);
+    expect(out.length, lessThan(600 * 1024));
+    expect(() => shrinkCampusPhoto(Uint8List.fromList([1, 2, 3])), throwsA(isA<String>()));
   });
 }

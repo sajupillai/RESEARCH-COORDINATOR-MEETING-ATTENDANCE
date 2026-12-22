@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../campus_photo.dart';
 import '../session.dart';
 import 'account_screen.dart';
 import 'id_widgets.dart';
@@ -78,13 +79,21 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
     return Scaffold(
-      body: SafeArea(
+      body: CampusBackground(
+        alignment: const Alignment(0, -0.3),
+        child: SafeArea(
         child: Center(
           child: SingleChildScrollView(
             padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 420),
-              child: Form(
+              child: Card(
+                elevation: 8,
+                color: Colors.white.withValues(alpha: 0.95),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+                child: Padding(
+                padding: const EdgeInsets.fromLTRB(20, 24, 20, 12),
+                child: Form(
                 key: _key,
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                   TweenAnimationBuilder<double>(
@@ -176,9 +185,12 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                 ]),
               ),
+              ),
+              ),
             ),
           ),
         ),
+      ),
       ),
     );
   }

@@ -13,6 +13,7 @@ import '../session.dart';
 import 'account_screen.dart';
 import 'actions_screen.dart';
 import 'history_screen.dart';
+import '../campus_photo.dart';
 import 'institution_screen.dart';
 import 'login_activity_screen.dart';
 import 'me_screen.dart';
@@ -383,8 +384,11 @@ class _HomePageState extends State<HomePage> {
           }
           return ListView(padding: EdgeInsets.zero, children: [
             // Header: photo, greeting, search
-            Container(
-              color: _teal,
+            CampusBackground(
+              alignment: const Alignment(0, -0.55),
+              wash: const [Color(0xCC00463E), Color(0x5500463E), Color(0x0000463E), Color(0x99F5F7FA)],
+              stops: const [0, 0.45, 0.75, 1],
+              child: Padding(
               padding: const EdgeInsets.fromLTRB(16, 4, 16, 18),
               child: Column(children: [
                 Row(children: [
@@ -436,7 +440,13 @@ class _HomePageState extends State<HomePage> {
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(12), borderSide: BorderSide.none),
                   ),
                 ),
+                // Room to see the college photo.
+                AnimatedBuilder(
+                  animation: CampusPhoto.instance.off,
+                  builder: (_, __) => SizedBox(height: CampusPhoto.instance.off.value ? 0 : 120),
+                ),
               ]),
+            ),
             ),
             Padding(
               padding: const EdgeInsets.fromLTRB(12, 12, 12, 24),
