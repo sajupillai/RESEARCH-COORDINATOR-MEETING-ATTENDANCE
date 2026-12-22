@@ -3,9 +3,10 @@ import 'package:intl/intl.dart';
 
 import 'db.dart';
 import 'qr_parser.dart';
+import 'research_profile.dart';
 import 'session.dart';
 
-enum NoticeKind { upcoming, minutes, action, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline }
+enum NoticeKind { upcoming, minutes, action, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline, profile }
 
 /// One item in the 🔔 notifications list.
 class Notice {
@@ -31,6 +32,7 @@ class NoticeCenter {
   List<FundingCall> _calls = const [];
   bool _busy = false;
   bool _again = false;
+  ResearchProfile? _profile;
 
   /// Called whenever the meeting list changes.
   Future<void> update(List<Meeting> meetings) async {
@@ -189,6 +191,20 @@ class NoticeCenter {
           ));
         }
       }
+    }
+
+    // Research profile not updated for 6 months (checked once per app start).
+    if (user != null) {
+      try {
+        _profile ??= await ResearchDb.instance.load(user.uid) ?? ResearchProfile(ownerUid: user.uid, ownerName: user.name);
+        final p = _profile!;
+        if (!p.isEmpty && p.isStale(now)) {
+          final since = p.updated ?? now.subtract(const Duration(days: 183));
+          out.add(Notice(NoticeKind.profile, 'Update your research profile',
+              'Citations and h-index were last updated ${DateFormat('d MMM yyyy').format(since)}. R&D → Research profile.',
+              since.add(const Duration(days: 183))));
+        }
+      } catch (_) {}
     }
 
     final list = [

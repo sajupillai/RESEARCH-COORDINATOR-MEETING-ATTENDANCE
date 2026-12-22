@@ -24,6 +24,7 @@ import 'screens/actions_screen.dart';
 import 'screens/institution_screen.dart';
 import 'screens/letterhead_screen.dart';
 import 'screens/naac_reports.dart';
+import 'screens/research_profile_screen.dart';
 import 'screens/minutes_register.dart';
 import 'screens/page_banner.dart';
 import 'screens/reports_tab.dart';
@@ -391,6 +392,8 @@ class _PortfolioHome extends StatelessWidget {
           'Proposals and sanctioned projects with proof and UC'),
       _Feature('rnd', 'Publications', Icons.menu_book, const Color(0xFF0277BD), 'Publications & patents',
           'Papers, impact factor, patents, front-page proof'),
+      _Feature('rnd', 'rprofile', Icons.person_search, const Color(0xFF01579B), 'Research profile',
+          'Scopus, Google Scholar, ResearchGate and ORCID citations and h-index'),
       _Feature('rnd', 'naac', Icons.verified_outlined, const Color(0xFF00695C), 'NAAC / NBA reports',
           'Grants, papers per teacher, books, patents by year; Excel tables'),
       _Feature('rnd', 'R&D meetings', Icons.groups, const Color(0xFF283593), 'R&D meetings',
@@ -487,6 +490,7 @@ class _PortfolioHome extends StatelessWidget {
                 'register' => const MinutesRegisterScreen(),
                 'actions' => const ActionsScreen(),
                 'naac' => const NaacReportsScreen(),
+                'rprofile' => const ResearchProfilesScreen(),
                 _ => null,
               };
               if (page != null) {

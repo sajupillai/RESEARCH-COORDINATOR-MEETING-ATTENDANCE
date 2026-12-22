@@ -6,6 +6,7 @@ import 'package:faculty_attendance/csv_utils.dart';
 import 'package:faculty_attendance/doi.dart';
 import 'package:faculty_attendance/institution.dart';
 import 'package:faculty_attendance/naac.dart';
+import 'package:faculty_attendance/research_profile.dart';
 import 'package:faculty_attendance/db.dart';
 import 'package:faculty_attendance/screens/funding_import.dart';
 import 'package:faculty_attendance/screens/minutes_screen.dart';
@@ -317,5 +318,32 @@ void main() {
     expect(i.usesBuiltInLetterhead, isFalse);
     expect(i.letterheadLabel, 'ABC letterhead');
     expect(i.fullAddress, 'Salem');
+  });
+
+  test('research profile helpers', () {
+    expect(normalizeOrcid('https://orcid.org/0000-0002-1825-0097'), '0000-0002-1825-0097');
+    expect(normalizeOrcid('0000 0002 1694 233X'), '0000-0002-1694-233X');
+    expect(normalizeOrcid('12345'), isNull);
+    expect(normalizeScopusId('https://www.scopus.com/authid/detail.uri?authorId=57212345678'), '57212345678');
+    expect(parseCount('1,234'), 1234);
+    expect(parseCount(''), isNull);
+    final s = parseOpenAlexAuthor({
+      'cited_by_count': 321,
+      'works_count': 25,
+      'summary_stats': {'h_index': 9, 'i10_index': 7},
+      'ids': {'scopus': 'http://www.scopus.com/inward/authorDetails.url?authorID=57212345678&partnerID=MN8TOARS'},
+    });
+    expect(s.citations, 321);
+    expect(s.hIndex, 9);
+    expect(s.i10, 7);
+    expect(s.scopusId, '57212345678');
+    final p = ResearchProfile(ownerUid: 'u', ownerName: 'A', scholarCitations: 400, scopusCitations: 250, scopusH: 8, scholarH: 10,
+        updated: DateTime(2026, 1, 1));
+    expect(p.bestCitations, 400);
+    expect(p.bestH, 10);
+    expect(p.isStale(DateTime(2026, 12, 22)), isTrue);
+    expect(p.isStale(DateTime(2026, 3, 1)), isFalse);
+    expect(ResearchProfile.fromMap(p.toMap()).scholarCitations, 400);
+    expect(profileRows([p])[1][1], 'A');
   });
 }

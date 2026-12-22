@@ -7,6 +7,7 @@ import 'funding_tab.dart';
 import 'history_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'page_banner.dart';
+import 'research_profile_screen.dart';
 
 /// 🔔 in the app bar, with a red count of new notifications.
 class NotificationBell extends StatelessWidget {
@@ -60,6 +61,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         NoticeKind.lowAttendance => (Icons.warning_amber, Colors.orange),
         NoticeKind.fundingNew => (Icons.campaign, Colors.purple),
         NoticeKind.fundingDeadline => (Icons.hourglass_bottom, Colors.deepOrange),
+        NoticeKind.profile => (Icons.person_search, Colors.blue),
       };
 
   String _ago(DateTime t) {
@@ -131,7 +133,9 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                         decoration: BoxDecoration(color: color, shape: BoxShape.circle),
                       ),
                   ]),
-                  onTap: n.callId != null
+                  onTap: n.kind == NoticeKind.profile
+                      ? () => Navigator.push(context, MaterialPageRoute(builder: (_) => const ResearchProfilesScreen()))
+                      : n.callId != null
                       ? () => Navigator.push(
                           context, MaterialPageRoute(builder: (_) => FundingCallScreen(callId: n.callId!)))
                       : n.meetingId != null

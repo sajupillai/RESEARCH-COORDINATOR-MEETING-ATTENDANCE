@@ -17,14 +17,14 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart export_all.dart actions.dart institution.dart doi.dart naac.dart download.dart download_stub.dart download_web.dart; do
+          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart export_all.dart actions.dart institution.dart doi.dart naac.dart download.dart download_stub.dart download_web.dart research_profile.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
           for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
                    login_screen.dart account_screen.dart history_screen.dart \
                    dashboard_tab.dart dept_filter.dart photo_widgets.dart \
                    notifications_screen.dart geo_photo.dart funding_tab.dart \
-                   funding_import.dart minutes_screen.dart rnd_screens.dart page_banner.dart minutes_register.dart id_widgets.dart letterhead_screen.dart actions_screen.dart naac_reports.dart institution_screen.dart; do
+                   funding_import.dart minutes_screen.dart rnd_screens.dart page_banner.dart minutes_register.dart id_widgets.dart letterhead_screen.dart actions_screen.dart naac_reports.dart institution_screen.dart research_profile_screen.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/

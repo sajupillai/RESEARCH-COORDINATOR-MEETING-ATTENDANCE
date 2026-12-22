@@ -289,6 +289,25 @@ service cloud.firestore {
       allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
     }
 
+    // Research profiles (Scopus, Google Scholar, ResearchGate, ORCID):
+    // one per person, document id = their uid.
+    match /rprofiles/{uid} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && uid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      allow update: if (signedIn() && uid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.department == resource.data.department) || isAdmin();
+      allow delete: if (signedIn() && uid == request.auth.uid) || isAdmin();
+    }
+
+    // Free OpenAlex API key for "Refresh from ORCID" (admin sets it).
+    match /config/openalex {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
     // Files attached to projects and publications (kept in Firestore, split
     // into parts). Same people as the record can see them.
     match /rndfiles/{fid} {
