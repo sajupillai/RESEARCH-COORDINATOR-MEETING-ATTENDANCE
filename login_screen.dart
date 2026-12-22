@@ -4,6 +4,7 @@ import '../campus_photo.dart';
 import '../session.dart';
 import 'account_screen.dart';
 import 'id_widgets.dart';
+import 'page_banner.dart';
 
 /// Email + password login, with "Create account" and "Forgot password".
 class LoginScreen extends StatefulWidget {
@@ -101,7 +102,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     duration: const Duration(milliseconds: 900),
                     curve: Curves.elasticOut,
                     builder: (_, v, child) => Transform.scale(scale: v, child: Opacity(opacity: v.clamp(0, 1).toDouble(), child: child)),
-                    child: Icon(Icons.how_to_reg, size: 64, color: scheme.primary),
+                    child: const Center(child: AppLogo(size: 110)),
                   ),
                   const SizedBox(height: 8),
                   Text('CoordiNet',
@@ -244,7 +245,7 @@ class _ProfileSetupScreenState extends State<ProfileSetupScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('Your details'),
+        title: const LogoTitle('Your details'),
         actions: [
           TextButton(onPressed: () => Session.instance.signOut(), child: const Text('Log out')),
         ],

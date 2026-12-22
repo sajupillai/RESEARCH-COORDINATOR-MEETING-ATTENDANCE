@@ -541,7 +541,7 @@ class _PortfolioHome extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Text('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: const LogoTitle('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: const [RefreshButton(), NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
       body: LayoutBuilder(builder: (context, box) {

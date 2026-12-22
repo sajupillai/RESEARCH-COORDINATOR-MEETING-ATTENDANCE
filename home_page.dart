@@ -368,7 +368,7 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         backgroundColor: _teal,
         foregroundColor: Colors.white,
-        title: const Text('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: const LogoTitle('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: const [RefreshButton(), NotificationBell(), SizedBox(width: 4)],
       ),
       body: StreamBuilder<List<Meeting>>(

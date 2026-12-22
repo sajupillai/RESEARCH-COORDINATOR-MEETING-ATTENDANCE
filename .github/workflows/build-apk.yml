@@ -33,9 +33,10 @@ jobs:
 
       - name: Add Firebase config (google-services.json)
         run: |
-          mkdir -p assets/firebase assets/letterhead assets/background
+          mkdir -p assets/firebase assets/letterhead assets/background assets/logo
           cp letterhead/*.png assets/letterhead/
           cp background/*.jpg assets/background/
+          cp logo/*.png assets/logo/
           echo "Firebase config goes here" > assets/firebase/README.txt
           if [ -f google-services.json ]; then
             cp google-services.json assets/firebase/google-services.json

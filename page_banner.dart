@@ -68,7 +68,8 @@ AppBar colouredAppBar({
     AppBar(
       automaticallyImplyLeading: automaticallyImplyLeading,
       bottom: bottom,
-      title: Text(title, style: const TextStyle(fontWeight: FontWeight.w600)),
+      titleSpacing: automaticallyImplyLeading || leading != null ? 0 : 16,
+      title: LogoTitle(title),
       foregroundColor: Colors.white,
       backgroundColor: colors.first,
       leading: leading,
@@ -246,4 +247,35 @@ class CountUpText extends StatelessWidget {
       builder: (_, v, __) => Text('${m.group(1)}${v.toStringAsFixed(decimals)}${m.group(3)}', style: style),
     );
   }
+}
+
+const kLogoAsset = 'assets/logo/kit_logo.png';
+
+/// The KIT logo in a white circle, shown in the top bar of every page.
+class AppLogo extends StatelessWidget {
+  final double size;
+  const AppLogo({super.key, this.size = 34});
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: size,
+        height: size,
+        padding: EdgeInsets.all(size * 0.04),
+        decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+        child: ClipOval(child: Image.asset(kLogoAsset, fit: BoxFit.contain, semanticLabel: 'KIT logo')),
+      );
+}
+
+/// A top-bar title with the KIT logo in front.
+class LogoTitle extends StatelessWidget {
+  final String text;
+  final TextStyle style;
+  const LogoTitle(this.text, {super.key, this.style = const TextStyle(fontWeight: FontWeight.w600)});
+
+  @override
+  Widget build(BuildContext context) => Row(mainAxisSize: MainAxisSize.min, children: [
+        const AppLogo(),
+        const SizedBox(width: 10),
+        Flexible(child: Text(text, style: style, overflow: TextOverflow.ellipsis)),
+      ]);
 }

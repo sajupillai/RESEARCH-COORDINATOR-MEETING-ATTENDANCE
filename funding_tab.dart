@@ -324,7 +324,7 @@ class _CallDetail extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text(c.agency.isEmpty ? 'Funding call' : c.agency),
+        title: LogoTitle(c.agency.isEmpty ? 'Funding call' : c.agency),
         actions: [
           IconButton(onPressed: _share, icon: const Icon(Icons.share), tooltip: 'Share'),
           if (canEdit)
@@ -485,7 +485,7 @@ class _CallFormState extends State<_CallForm> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: Text(widget.existing == null ? 'New funding call' : 'Edit funding call'),
+        title: LogoTitle(widget.existing == null ? 'New funding call' : 'Edit funding call'),
         actions: [
           TextButton(
             onPressed: () {

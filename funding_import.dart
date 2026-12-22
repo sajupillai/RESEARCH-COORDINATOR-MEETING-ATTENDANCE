@@ -8,6 +8,7 @@ import 'package:intl/intl.dart';
 import 'package:xml/xml.dart';
 
 import '../db.dart';
+import 'page_banner.dart';
 
 // ---------------------------------------------------------------------------
 // Import funding calls from an Excel (.xlsx) or CSV file.
@@ -407,7 +408,7 @@ class _ImportPreviewState extends State<_ImportPreview> {
     final fmt = DateFormat('d MMM yyyy');
 
     return Scaffold(
-      appBar: AppBar(title: const Text('Import funding calls')),
+      appBar: AppBar(title: const LogoTitle('Import funding calls')),
       body: ListView(padding: const EdgeInsets.only(bottom: 100), children: [
         ListTile(
           leading: const Icon(Icons.description),
