@@ -374,6 +374,14 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
     return _sc == null ? withOa : withOa.withScopus(_sc!);
   }
 
+  /// Saves straight after a successful refresh, so nobody forgets to.
+  Future<void> _autoSave() async {
+    try {
+      final dept = await AppDb.instance.myDepartment();
+      await ResearchDb.instance.save(_build(dept));
+    } catch (_) {}
+  }
+
   Future<void> _refresh() async {
     final messenger = ScaffoldMessenger.of(context);
     setState(() => _fetching = true);
@@ -384,8 +392,9 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
         if (_scopusId.text.trim().isEmpty && s.scopusId.isNotEmpty) _scopusId.text = s.scopusId;
         _orcid.text = normalizeOrcid(_orcid.text) ?? _orcid.text;
       });
+      await _autoSave();
       messenger.showSnackBar(SnackBar(
-          content: Text('OpenAlex: ${s.citations} citations, h-index ${s.hIndex}, i10 ${s.i10} (${s.works} works). Tap Save.')));
+          content: Text('Saved. OpenAlex: ${s.citations} citations, h-index ${s.hIndex}, i10 ${s.i10} (${s.works} works).')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     } finally {
@@ -405,9 +414,10 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
         _scopusH.text = '${s.hIndex}';
         if (_orcid.text.trim().isEmpty && s.orcid.isNotEmpty) _orcid.text = s.orcid;
       });
+      await _autoSave();
       messenger.showSnackBar(SnackBar(
-          content: Text('Scopus${s.name.isEmpty ? '' : ' (${s.name})'}: ${s.citations} citations, '
-              'h-index ${s.hIndex}, ${s.documents} documents. Tap Save.')));
+          content: Text('Saved. Scopus${s.name.isEmpty ? '' : ' (${s.name})'}: ${s.citations} citations, '
+              'h-index ${s.hIndex}, ${s.documents} documents.')));
     } catch (e) {
       messenger.showSnackBar(SnackBar(content: Text('$e')));
     } finally {
