@@ -7,6 +7,7 @@ import 'package:intl/intl.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_lock.dart';
+import 'login_log.dart';
 import 'notices.dart';
 import 'reminders.dart';
 import 'screens/account_screen.dart';
@@ -142,6 +143,8 @@ class _HomeScreenState extends State<HomeScreen> {
       AppDb.instance.syncDepartments().catchError((Object _) {});
     }
     Reminders.instance.setEnabled(widget.user.reminders);
+    LoginTracker.instance.start(
+        uid: widget.user.uid, name: widget.user.name, code: widget.user.facultyCode, role: widget.user.role);
     InstitutionDb.instance.start();
     MeetingSync.start();
     // Funding deadlines: phone reminders and the 🔔 list.

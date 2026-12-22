@@ -14,6 +14,7 @@ import 'account_screen.dart';
 import 'actions_screen.dart';
 import 'history_screen.dart';
 import 'institution_screen.dart';
+import 'login_activity_screen.dart';
 import 'me_screen.dart';
 import 'meeting_detail_screen.dart';
 import 'meetings_tab.dart';
@@ -136,6 +137,8 @@ class _HomePageState extends State<HomePage> {
       if (u.isAdmin) ...[
         _Dest('Admin', 'Faculty list', const Color(0xFF5E35B1), () => o('meet', 'Faculty')),
         _Dest('Admin', 'Users & roles', const Color(0xFF37474F), () => _push(const UsersScreen())),
+        _Dest('Admin', 'Login activity', const Color(0xFF00695C), () => _push(const LoginActivityScreen()),
+            'Who logged in and out, with time'),
         _Dest('Admin', 'Institution & letterhead', const Color(0xFF6D4C41), () => _push(const InstitutionScreen())),
         _Dest('Admin', 'Download all data', const Color(0xFF455A64), _downloadAll),
       ],

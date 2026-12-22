@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/services.dart';
 
 import 'db.dart' show docIdForCode, Faculty;
+import 'login_log.dart';
 import 'qr_parser.dart';
 
 const kAndroidPackage = 'edu.college.rc.faculty_attendance';
@@ -127,6 +128,7 @@ class Session {
   Future<void> resetPassword(String email) => _auth.sendPasswordResetEmail(email: email.trim());
 
   Future<void> signOut() async {
+    await LoginTracker.instance.logout();
     current = null;
     await _auth.signOut();
   }

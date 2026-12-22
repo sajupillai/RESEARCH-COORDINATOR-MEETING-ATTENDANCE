@@ -186,6 +186,16 @@ service cloud.firestore {
 
     // ---------------- Meetings (private) ----------------
 
+    // Login activity: each device writes its own login / last seen / logout.
+    // Only the admin reads everyone's; a person may read their own.
+    match /logins/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenMs', 'outMs']);
+      allow delete: if isAdmin();
+    }
+
     match /meetings/{mid} {
       allow read: if viewAll()
         || (signedIn() && resource.data.hostUid == request.auth.uid)
