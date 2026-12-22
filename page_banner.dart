@@ -73,7 +73,7 @@ AppBar colouredAppBar({
       foregroundColor: Colors.white,
       backgroundColor: colors.first,
       leading: leading,
-      actions: [if (refresh) const RefreshButton(), ...?actions],
+      actions: [if (refresh) const RefreshButton() else const _NoPullRefresh(), ...?actions],
       flexibleSpace: Container(
         decoration: BoxDecoration(gradient: LinearGradient(colors: [colors.first, colors.last.withValues(alpha: 0.85)])),
       ),
@@ -278,4 +278,167 @@ class LogoTitle extends StatelessWidget {
         const SizedBox(width: 10),
         Flexible(child: Text(text, style: style, overflow: TextOverflow.ellipsis)),
       ]);
+}
+
+// ---------------------------------------------------------------------------
+// Gestures on every page:
+//   swipe from the left edge  -> back one page
+//   swipe up from the bottom  -> menu of every page
+//   pull down at the top      -> refresh the page
+
+/// Navigator access for gestures that sit above every page.
+class AppNav {
+  static final navigatorKey = GlobalKey<NavigatorState>();
+  static final observer = _TopRouteObserver();
+
+  /// Asks the home screen to open a portfolio tab: ('meet' | 'rnd' | null for Home, tab label).
+  static final ValueNotifier<(String?, String?)?> open = ValueNotifier(null);
+
+  static void openSection(String? portfolio, [String? tab]) {
+    navigatorKey.currentState?.popUntil((r) => r.isFirst);
+    open.value = (portfolio, tab);
+  }
+
+  static void push(Widget page) {
+    navigatorKey.currentState?.push(MaterialPageRoute(builder: (_) => page));
+  }
+
+  /// Rebuilds the page on top (same as its Refresh button).
+  static final noRefresh = Expando<bool>('noRefresh');
+
+  static Future<void> refreshTop() async {
+    final nav = navigatorKey.currentState;
+    final route = observer.top;
+    if (route != null && noRefresh[route] == true) return; // a form: keep what was typed
+    if (nav != null && route is MaterialPageRoute && !route.isFirst) {
+      nav.pushReplacement(_InstantRoute<Object?>(builder: route.builder, settings: route.settings));
+    } else {
+      AppRefresh.bump();
+    }
+    await Future<void>.delayed(const Duration(milliseconds: 400));
+  }
+}
+
+class _TopRouteObserver extends NavigatorObserver {
+  Route<dynamic>? top;
+  @override
+  void didPush(Route<dynamic> route, Route<dynamic>? previousRoute) => top = route;
+  @override
+  void didPop(Route<dynamic> route, Route<dynamic>? previousRoute) => top = previousRoute;
+  @override
+  void didReplace({Route<dynamic>? newRoute, Route<dynamic>? oldRoute}) => top = newRoute ?? top;
+  @override
+  void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    if (top == route) top = previousRoute;
+  }
+}
+
+/// One entry in the swipe-up menu.
+class MenuEntry {
+  final String group, label;
+  final IconData icon;
+  final VoidCallback onTap;
+  const MenuEntry(this.group, this.label, this.icon, this.onTap);
+}
+
+/// Wraps the whole app (MaterialApp.builder) with the gestures above.
+/// [menu] returns the swipe-up menu, or an empty list when logged out.
+class GestureShell extends StatelessWidget {
+  final Widget child;
+  final List<MenuEntry> Function() menu;
+  const GestureShell({super.key, required this.child, required this.menu});
+
+  void _back() => AppNav.navigatorKey.currentState?.maybePop();
+
+  void _showMenu() {
+    final ctx = AppNav.navigatorKey.currentContext;
+    final items = menu();
+    if (ctx == null || items.isEmpty) return;
+    final groups = <String>[for (final m in items) m.group].toSet().toList();
+    showModalBottomSheet(
+      context: ctx,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (sheet) => SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(sheet).size.height * 0.75),
+          child: ListView(padding: const EdgeInsets.fromLTRB(16, 0, 16, 16), shrinkWrap: true, children: [
+            Text('Go to', style: Theme.of(sheet).textTheme.titleLarge),
+            const SizedBox(height: 4),
+            Text('Tip: swipe left / right to change section, pull down to refresh, swipe from the left edge to go back.',
+                style: Theme.of(sheet).textTheme.bodySmall),
+            for (final g in groups) ...[
+              Padding(
+                padding: const EdgeInsets.only(top: 14, bottom: 6),
+                child: Text(g.toUpperCase(), style: Theme.of(sheet).textTheme.labelMedium),
+              ),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final m in items.where((x) => x.group == g))
+                  ActionChip(
+                    avatar: Icon(m.icon, size: 18),
+                    label: Text(m.label),
+                    onPressed: () {
+                      Navigator.pop(sheet);
+                      m.onTap();
+                    },
+                  ),
+              ]),
+            ],
+          ]),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final pad = MediaQuery.of(context).padding;
+    return Stack(children: [
+      Positioned.fill(
+        child: RefreshIndicator(
+          // Any list scrolled to its top and pulled down.
+          notificationPredicate: (n) => n.metrics.axis == Axis.vertical && n.depth <= 6,
+          onRefresh: AppNav.refreshTop,
+          child: child,
+        ),
+      ),
+      // Left edge: swipe right to go back.
+      Positioned(
+        left: 0,
+        top: pad.top + kToolbarHeight,
+        bottom: 0,
+        width: 18,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onHorizontalDragEnd: (d) {
+            if ((d.primaryVelocity ?? 0) > 250) _back();
+          },
+        ),
+      ),
+      // Bottom edge: swipe up for the menu.
+      Positioned(
+        left: 0,
+        right: 0,
+        bottom: 0,
+        height: 18 + pad.bottom,
+        child: GestureDetector(
+          behavior: HitTestBehavior.translucent,
+          onVerticalDragEnd: (d) {
+            if ((d.primaryVelocity ?? 0) < -250) _showMenu();
+          },
+        ),
+      ),
+    ]);
+  }
+}
+
+/// Marks a form page, so pulling down does not reload it and lose typing.
+class _NoPullRefresh extends StatelessWidget {
+  const _NoPullRefresh();
+  @override
+  Widget build(BuildContext context) {
+    final r = ModalRoute.of(context);
+    if (r != null) AppNav.noRefresh[r] = true;
+    return const SizedBox.shrink();
+  }
 }

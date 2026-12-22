@@ -19,7 +19,9 @@ import 'screens/faculty_tab.dart';
 import 'screens/funding_tab.dart';
 import 'screens/history_screen.dart';
 import 'screens/home_page.dart';
+import 'screens/login_activity_screen.dart';
 import 'screens/login_screen.dart';
+import 'screens/me_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
 import 'institution.dart';
@@ -61,6 +63,9 @@ class AttendanceApp extends StatelessWidget {
     return MaterialApp(
       title: 'CoordiNet',
       debugShowCheckedModeBanner: false,
+      navigatorKey: AppNav.navigatorKey,
+      navigatorObservers: [AppNav.observer],
+      builder: (context, child) => GestureShell(menu: _gestureMenu, child: child ?? const SizedBox.shrink()),
       theme: ThemeData(
         colorSchemeSeed: const Color(0xFF1E5AA8),
         useMaterial3: true,
@@ -144,6 +149,47 @@ class _HomeScreenState extends State<HomeScreen> {
         _edgePull = 0;
       });
 
+  bool _switching = false; // one section change per swipe
+
+  /// Swiped past the first (dir -1) or last (dir +1) tab: go to the
+  /// neighbouring section. Order: Home, Meetings tabs, Research tabs, Me.
+  void _nextSection(int dir) {
+    if (_switching) return;
+    _switching = true;
+    _edgePull = 0;
+    if (_portfolio == 'meet') {
+      if (dir < 0) {
+        _goHome();
+      } else {
+        setState(() {
+          _portfolio = 'rnd';
+          _index = 1;
+        });
+      }
+    } else if (_portfolio == 'rnd') {
+      if (dir < 0) {
+        setState(() {
+          _portfolio = 'meet';
+          _index = 99; // last Meetings tab
+        });
+      } else {
+        AppNav.push(const MeScreen());
+      }
+    }
+  }
+
+  void _onOpenRequest() {
+    final r = AppNav.open.value;
+    if (r == null || !mounted) return;
+    AppNav.open.value = null;
+    _pagerFor = ''; // jump to the tab asked for
+    setState(() {
+      _portfolio = r.$1;
+      _index = 1;
+      _pendingTab = r.$2;
+    });
+  }
+
   StreamSubscription<List<FundingCall>>? _callsSub;
 
   void _setViewer() {
@@ -155,6 +201,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    AppNav.open.addListener(_onOpenRequest);
     _setViewer();
     Session.instance.claimMyCode();
     // Admin: copy meetings made before private meetings, once.
@@ -180,6 +227,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _callsSub?.cancel();
     _pager?.dispose();
+    AppNav.open.removeListener(_onOpenRequest);
     MeetingSync.stop();
     super.dispose();
   }
@@ -290,9 +338,15 @@ class _HomeScreenState extends State<HomeScreen> {
               child: NotificationListener<ScrollNotification>(
                 onNotification: (n) {
                   if (n.depth != 0 || n.metrics.axis != Axis.horizontal) return false;
-                  if (n is OverscrollNotification && n.overscroll < 0 && index == 1) {
+                  if (n is ScrollStartNotification) {
+                    _switching = false;
+                    _edgePull = 0;
+                  } else if (n is OverscrollNotification && n.overscroll < 0 && index == 1) {
                     _edgePull += -n.overscroll;
-                    if (_edgePull > 40) _goHome();
+                    if (_edgePull > 40) _nextSection(-1);
+                  } else if (n is OverscrollNotification && n.overscroll > 0 && index == tabs.length - 1) {
+                    _edgePull += n.overscroll;
+                    if (_edgePull > 40) _nextSection(1);
                   } else if (n is ScrollEndNotification) {
                     _edgePull = 0;
                   }
@@ -775,4 +829,32 @@ class _KeepAliveState extends State<_KeepAlive> with AutomaticKeepAliveClientMix
     super.build(context);
     return widget.child;
   }
+}
+
+/// The swipe-up menu: every main page the signed-in user may open.
+List<MenuEntry> _gestureMenu() {
+  final u = Session.instance.current;
+  if (u == null) return const [];
+  final seesOthers = u.canViewAll || u.isPrincipal || u.isHod;
+  return [
+    MenuEntry('Main', 'Home', Icons.home_outlined, () => AppNav.openSection(null)),
+    MenuEntry('Main', 'Me', Icons.person_outline, () => AppNav.push(const MeScreen())),
+    MenuEntry('Main', 'Notifications', Icons.notifications_none, () => AppNav.push(const NotificationsScreen())),
+    MenuEntry('Meetings', 'Meetings', Icons.event_note, () => AppNav.openSection('meet', 'Meetings')),
+    MenuEntry('Meetings', 'Action items', Icons.task_alt, () => AppNav.push(const ActionsScreen())),
+    if (u.canHost) MenuEntry('Meetings', 'Minutes register', Icons.menu_book, () => AppNav.push(const MinutesRegisterScreen())),
+    if (!u.isAdmin) MenuEntry('Meetings', 'My attendance', Icons.history, () => AppNav.openSection('meet', 'My attendance')),
+    if (u.isAdmin) MenuEntry('Meetings', 'Faculty', Icons.badge, () => AppNav.openSection('meet', 'Faculty')),
+    MenuEntry('Research', 'R&D meetings', Icons.event_note, () => AppNav.openSection('rnd', 'R&D meetings')),
+    MenuEntry('Research', 'Funding calls', Icons.campaign_outlined, () => AppNav.openSection('rnd', 'Funding')),
+    MenuEntry('Research', 'Projects', Icons.account_balance_outlined, () => AppNav.openSection('rnd', 'Projects')),
+    MenuEntry('Research', 'Publications', Icons.menu_book_outlined, () => AppNav.openSection('rnd', 'Publications')),
+    MenuEntry('Research', 'Research profiles', Icons.person_search, () => AppNav.push(const ResearchProfilesScreen())),
+    if (seesOthers) MenuEntry('Reports', 'Dashboard', Icons.insights, () => AppNav.openSection('meet', 'Dashboard')),
+    if (seesOthers) MenuEntry('Reports', 'Reports', Icons.bar_chart, () => AppNav.openSection('meet', 'Reports')),
+    if (seesOthers) MenuEntry('Reports', 'NAAC / NBA', Icons.assessment_outlined, () => AppNav.push(const NaacReportsScreen())),
+    if (u.isAdmin) MenuEntry('Admin', 'Users & roles', Icons.manage_accounts, () => AppNav.push(const UsersScreen())),
+    if (u.isAdmin) MenuEntry('Admin', 'Login activity', Icons.login, () => AppNav.push(const LoginActivityScreen())),
+    if (u.isAdmin) MenuEntry('Admin', 'Institution', Icons.apartment, () => AppNav.push(const InstitutionScreen())),
+  ];
 }
