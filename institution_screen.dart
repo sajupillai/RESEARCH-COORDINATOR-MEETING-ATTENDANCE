@@ -78,7 +78,7 @@ class _InstitutionScreenState extends State<InstitutionScreen> {
   Widget build(BuildContext context) {
     const colors = PageColors.institution;
     return Scaffold(
-      appBar: colouredAppBar(title: 'Institution', colors: colors, actions: [
+      appBar: colouredAppBar(refresh: false, title: 'Institution', colors: colors, actions: [
         TextButton(
           style: TextButton.styleFrom(foregroundColor: Colors.white),
           onPressed: _loading || _saving ? null : _save,

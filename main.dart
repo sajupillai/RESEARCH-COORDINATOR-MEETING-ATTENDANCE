@@ -252,7 +252,13 @@ class _HomeScreenState extends State<HomeScreen> {
         if (!didPop) setState(() => _portfolio = null);
       },
       child: Scaffold(
-        body: IndexedStack(index: index, children: [for (final t in tabs) t.$1]),
+        body: ValueListenableBuilder<int>(
+          valueListenable: AppRefresh.tick,
+          builder: (_, tick, __) => KeyedSubtree(
+            key: ValueKey('tabs$tick'),
+            child: IndexedStack(index: index, children: [for (final t in tabs) t.$1]),
+          ),
+        ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: index,
           indicatorColor: (_portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings).first.withValues(alpha: 0.22),
@@ -530,7 +536,7 @@ class _PortfolioHome extends StatelessWidget {
     return Scaffold(
       appBar: AppBar(
         title: const Text('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: const [NotificationBell(), AccountButton(), SizedBox(width: 8)],
+        actions: const [RefreshButton(), NotificationBell(), AccountButton(), SizedBox(width: 8)],
       ),
       body: LayoutBuilder(builder: (context, box) {
         final cols = box.maxWidth > 1000 ? 3 : (box.maxWidth > 620 ? 2 : 1);

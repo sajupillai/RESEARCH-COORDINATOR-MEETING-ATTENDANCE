@@ -516,7 +516,7 @@ class _ProjectFormState extends State<_ProjectForm> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: widget.existing == null ? 'Add project' : 'Edit project',
         colors: PageColors.projects,
         actions: [
@@ -875,7 +875,7 @@ class _PubFormState extends State<_PubForm> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: widget.existing == null ? 'Add publication / patent' : 'Edit',
         colors: PageColors.publications,
         actions: [

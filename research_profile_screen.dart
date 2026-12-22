@@ -103,7 +103,6 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
     final seesOthers = AppDb.instance.viewer?.seesOthers ?? false;
     return Scaffold(
       appBar: colouredAppBar(title: 'Research profiles', colors: colors, actions: [
-        IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: _reload),
         if (me.isAdmin)
           PopupMenuButton<String>(
             onSelected: (v) => v == 'scopus' ? _setScopusKey() : _setKey(),
@@ -477,7 +476,7 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
   Widget build(BuildContext context) {
     final oa = _oa;
     return Scaffold(
-      appBar: colouredAppBar(title: 'My research profile', colors: PageColors.publications, actions: [
+      appBar: colouredAppBar(refresh: false, title: 'My research profile', colors: PageColors.publications, actions: [
         TextButton(
           style: TextButton.styleFrom(foregroundColor: Colors.white),
           onPressed: _saving ? null : _save,

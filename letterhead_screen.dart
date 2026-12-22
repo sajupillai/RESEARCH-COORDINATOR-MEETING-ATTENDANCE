@@ -181,7 +181,7 @@ class _LetterheadScreenState extends State<LetterheadScreen> {
   Widget build(BuildContext context) {
     final fmt = DateFormat('d MMM yyyy, h:mm a');
     return Scaffold(
-      appBar: colouredAppBar(title: 'Letterhead', colors: _colors),
+      appBar: colouredAppBar(refresh: false, title: 'Letterhead', colors: _colors),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.only(bottom: 40), children: [

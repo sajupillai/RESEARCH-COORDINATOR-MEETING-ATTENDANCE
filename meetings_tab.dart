@@ -416,7 +416,7 @@ class _MeetingFormState extends State<_MeetingForm> {
   Widget build(BuildContext context) {
     final t = meetingType(_type);
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: widget.existing == null ? 'New meeting' : 'Edit meeting',
         colors: _portfolio == 'rnd' ? PageColors.rndMeetings : PageColors.meetings,
         actions: [TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: _loading ? null : _save, child: const Text('Save'))],
@@ -582,7 +582,7 @@ class _InviteePickerState extends State<InviteePicker> {
     ];
     final allShownOn = shown.isNotEmpty && shown.every((p) => _sel.contains(p.$1));
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: '${_sel.length} invited',
         colors: PageColors.meetings,
         actions: [TextButton(style: TextButton.styleFrom(foregroundColor: Colors.white), onPressed: () => Navigator.pop(context, _sel), child: const Text('Done'))],

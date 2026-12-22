@@ -774,7 +774,7 @@ class _MinutesScreenState extends State<MinutesScreen> {
     final m = _meeting;
     final a = _att;
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: 'Minutes of meeting',
         colors: const [Color(0xFF5D4037), Color(0xFF8D6E63)],
         actions: [

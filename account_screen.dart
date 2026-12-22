@@ -426,7 +426,7 @@ class _EditUserScreenState extends State<EditUserScreen> {
   Widget build(BuildContext context) {
     final me = Session.instance.current;
     return Scaffold(
-      appBar: colouredAppBar(
+      appBar: colouredAppBar(refresh: false, 
         title: 'Edit user',
         colors: PageColors.users,
         actions: [

@@ -19,6 +19,43 @@ class PageColors {
 }
 
 /// App bar in the page's colour, with white text and icons.
+/// Reloads whatever page is open: list pages are opened again fresh (their
+/// data is read again from the server); the home tabs are rebuilt.
+class AppRefresh {
+  AppRefresh._();
+  static final ValueNotifier<int> tick = ValueNotifier(0);
+  static void bump() => tick.value++;
+}
+
+class _InstantRoute<T> extends MaterialPageRoute<T> {
+  _InstantRoute({required super.builder, super.settings});
+  @override
+  Duration get transitionDuration => Duration.zero;
+  @override
+  Duration get reverseTransitionDuration => const Duration(milliseconds: 250);
+}
+
+void refreshPage(BuildContext context) {
+  final route = ModalRoute.of(context);
+  if (route is MaterialPageRoute && !route.isFirst) {
+    Navigator.of(context).pushReplacement(_InstantRoute<Object?>(builder: route.builder, settings: route.settings));
+  } else {
+    AppRefresh.bump();
+  }
+  ScaffoldMessenger.maybeOf(context)
+      ?.showSnackBar(const SnackBar(content: Text('Refreshed'), duration: Duration(milliseconds: 900)));
+}
+
+/// Refresh button for app bars.
+class RefreshButton extends StatelessWidget {
+  const RefreshButton({super.key});
+  @override
+  Widget build(BuildContext context) =>
+      IconButton(tooltip: 'Refresh', icon: const Icon(Icons.refresh), onPressed: () => refreshPage(context));
+}
+
+/// [refresh]: show the Refresh button (leave it off on forms, so typed text
+/// is not lost).
 AppBar colouredAppBar({
   required String title,
   required List<Color> colors,
@@ -26,6 +63,7 @@ AppBar colouredAppBar({
   Widget? leading,
   bool automaticallyImplyLeading = true,
   PreferredSizeWidget? bottom,
+  bool refresh = true,
 }) =>
     AppBar(
       automaticallyImplyLeading: automaticallyImplyLeading,
@@ -34,7 +72,7 @@ AppBar colouredAppBar({
       foregroundColor: Colors.white,
       backgroundColor: colors.first,
       leading: leading,
-      actions: actions,
+      actions: [if (refresh) const RefreshButton(), ...?actions],
       flexibleSpace: Container(
         decoration: BoxDecoration(gradient: LinearGradient(colors: [colors.first, colors.last.withValues(alpha: 0.85)])),
       ),
