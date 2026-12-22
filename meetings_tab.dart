@@ -268,6 +268,7 @@ class _MeetingFormState extends State<_MeetingForm> {
   late String _type;
   late Set<String> _invitees;
   late String _portfolio;
+  late bool _allowTakeover;
 
   List<Faculty> _faculty = const [];
   List<AppUser> _users = const [];
@@ -293,6 +294,7 @@ class _MeetingFormState extends State<_MeetingForm> {
     if (!_types.any((t) => t.id == _type) && _types.isNotEmpty) _type = _types.first.id;
     _invitees = {...?e?.invitees};
     _portfolio = e?.portfolio ?? widget.portfolio;
+    _allowTakeover = e?.allowTakeover ?? true;
     _load();
   }
 
@@ -339,6 +341,7 @@ class _MeetingFormState extends State<_MeetingForm> {
         'principal_hod' => 'Principal–HODs meeting',
         'mgmt_all' => 'Management meeting with all faculty',
         'mgmt_hod' => 'Management–HODs meeting',
+        'one_to_one' => 'One-to-one meeting',
         _ => 'Meeting',
       };
 
@@ -387,6 +390,13 @@ class _MeetingFormState extends State<_MeetingForm> {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Invite at least one person.')));
       return;
     }
+    if (_type == 'one_to_one' && _invitees.length != 1) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(const SnackBar(content: Text('A one-to-one meeting is with exactly one person. Choose one.')));
+      return;
+    }
+    // Online with no link: make a free Jitsi Meet link.
+    if (_mode != 'in_person' && _link.text.trim().isEmpty) _link.text = newJitsiLink();
     final e = widget.existing;
     Navigator.pop(
       context,
@@ -408,8 +418,16 @@ class _MeetingFormState extends State<_MeetingForm> {
         onlineLink: _mode == 'in_person' ? '' : _link.text.trim(),
         durationMin: _duration,
         portfolio: _portfolio,
+        hostCode: e?.hostCode.isNotEmpty == true ? e!.hostCode : (e == null ? _me.facultyCode : ''),
+        allowTakeover: _type == 'one_to_one' && _allowTakeover,
+        hostHistory: e?.hostHistory ?? const [],
       ),
     );
+  }
+
+  String _nameOf(String code) {
+    final f = _faculty.where((x) => x.code == code);
+    return f.isEmpty ? code : f.first.name;
   }
 
   @override
@@ -451,14 +469,26 @@ class _MeetingFormState extends State<_MeetingForm> {
                 Card(
                   child: ListTile(
                     leading: const Icon(Icons.group_add),
-                    title: Text('${_invitees.length} invited'),
-                    subtitle: Text(_invitees.isEmpty
-                        ? 'Tap to choose people'
-                        : '${t.label}. Only they (and management) can see this meeting. Tap to change.'),
+                    title: Text(_type == 'one_to_one'
+                        ? (_invitees.length == 1 ? 'Meet with ${_nameOf(_invitees.first)}' : 'Meet with (choose one person)')
+                        : '${_invitees.length} invited'),
+                    subtitle: Text(_type == 'one_to_one'
+                        ? 'Private: only the two of you see this meeting and its minutes. Tap to choose.'
+                        : _invitees.isEmpty
+                            ? 'Tap to choose people'
+                            : '${t.label}. Only they (and management) can see this meeting. Tap to change.'),
                     trailing: const Icon(Icons.chevron_right),
                     onTap: _pickPeople,
                   ),
                 ),
+                if (_type == 'one_to_one')
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _allowTakeover,
+                    onChanged: (v) => setState(() => _allowTakeover = v),
+                    title: const Text('Allow the other person to take over as host'),
+                    subtitle: const Text('You can also hand over yourself at any time.'),
+                  ),
                 TextFormField(
                   controller: _title,
                   decoration: const InputDecoration(labelText: 'Title'),
@@ -483,11 +513,18 @@ class _MeetingFormState extends State<_MeetingForm> {
                   TextFormField(
                     controller: _link,
                     keyboardType: TextInputType.url,
-                    decoration: const InputDecoration(
+                    decoration: InputDecoration(
                       labelText: 'Online meeting link',
-                      hintText: 'Paste the Google Meet / Zoom / Teams link',
+                      hintText: 'Leave empty for a free Jitsi link, or paste Meet / Zoom',
+                      helperText: _link.text.trim().isEmpty
+                          ? 'Empty = a free Jitsi Meet link is made when you save'
+                          : isJitsiLink(_link.text) ? 'Free Jitsi Meet link (no account needed to join)' : null,
+                      suffixIcon: TextButton(
+                        onPressed: () => setState(() => _link.text = newJitsiLink()),
+                        child: const Text('Free Jitsi link'),
+                      ),
                     ),
-                    validator: (v) => (v == null || v.trim().isEmpty) ? 'Paste the meeting link' : null,
+                    onChanged: (_) => setState(() {}),
                   ),
                 const SizedBox(height: 12),
                 Row(children: [

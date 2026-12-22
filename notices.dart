@@ -6,7 +6,7 @@ import 'qr_parser.dart';
 import 'research_profile.dart';
 import 'session.dart';
 
-enum NoticeKind { upcoming, minutes, action, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline, profile }
+enum NoticeKind { upcoming, minutes, action, absent, lowAttendance, newMeeting, fundingNew, fundingDeadline, profile, host }
 
 /// One item in the 🔔 notifications list.
 class Notice {
@@ -89,6 +89,16 @@ class NoticeCenter {
         // Newly scheduled, further ahead.
         out.add(Notice(NoticeKind.newMeeting, 'New meeting: ${m.title}', '${day.format(m.start)}$where', created,
             meetingId: m.id));
+      }
+
+      // You were made the host (last 14 days).
+      if (user != null && m.hostUid == user.uid && m.hostHistory.isNotEmpty) {
+        final h = m.hostHistory.last;
+        if (h.toUid == user.uid && h.byName != user.name && now.difference(h.time).inDays <= 14) {
+          out.add(Notice(NoticeKind.host, 'You are now the host: ${m.title}',
+              '${h.byName} handed it over${h.reason.isNotEmpty ? ' · ${h.reason}' : ''}', h.time,
+              meetingId: m.id));
+        }
       }
 
       // Minutes added in the last 30 days.

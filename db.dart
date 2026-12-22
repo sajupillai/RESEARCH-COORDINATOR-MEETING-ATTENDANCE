@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -93,6 +94,9 @@ class Meeting {
   final int minutesIssuedMs;
   final List<MinutesFile> minutesFiles; // handwritten minutes: scans / photos
   final int letterheadVersion; // letterhead used for this meeting's letter (0 = built-in)
+  final String hostCode; // faculty code of the host (so a handed-over host stays invited)
+  final bool allowTakeover; // one-to-one: the other person may take over as host
+  final List<HostChange> hostHistory; // every change of host, oldest first
 
   const Meeting({
     this.id,
@@ -120,7 +124,12 @@ class Meeting {
     this.minutesIssuedMs = 0,
     this.minutesFiles = const [],
     this.letterheadVersion = 0,
+    this.hostCode = '',
+    this.allowTakeover = false,
+    this.hostHistory = const [],
   });
+
+  bool get isOneToOne => type == 'one_to_one';
 
   bool get hasMinutes => minutesDoc != null || minutes.trim().isNotEmpty || minutesFiles.isNotEmpty;
   DateTime? get minutesIssued => minutesIssuedMs == 0 ? null : DateTime.fromMillisecondsSinceEpoch(minutesIssuedMs);
@@ -160,6 +169,9 @@ class Meeting {
         minutesIssuedMs: minutesIssuedMs,
         minutesFiles: minutesFiles,
         letterheadVersion: letterheadVersion,
+        hostCode: hostCode,
+        allowTakeover: allowTakeover,
+        hostHistory: hostHistory,
       );
 
   DateTime get lateCutoff => start.add(Duration(minutes: lateAfterMinutes));
@@ -180,6 +192,8 @@ class Meeting {
         'onlineLink': onlineLink,
         'durationMin': durationMin,
         'portfolio': portfolio,
+        'hostCode': hostCode,
+        'allowTakeover': allowTakeover,
       };
 
   factory Meeting.fromDoc(DocumentSnapshot<Map<String, dynamic>> d) {
@@ -214,9 +228,61 @@ class Meeting {
         for (final f in (m['minutesFiles'] as List? ?? const [])) MinutesFile.fromMap(Map<String, dynamic>.from(f as Map)),
       ],
       letterheadVersion: (m['letterheadVersion'] as num?)?.toInt() ?? 0,
+      hostCode: (m['hostCode'] as String?) ?? '',
+      allowTakeover: m['allowTakeover'] == true,
+      hostHistory: [
+        for (final h in (m['hostHistory'] as List? ?? const []))
+          if (h is Map) HostChange.fromMap(Map<String, dynamic>.from(h)),
+      ],
     );
   }
 }
+
+/// One change of host: who handed over to whom, by whom, when and why.
+class HostChange {
+  final String fromName, toName, toUid, byName, reason;
+  final int ms;
+  const HostChange({
+    required this.fromName,
+    required this.toName,
+    required this.toUid,
+    required this.byName,
+    this.reason = '',
+    required this.ms,
+  });
+
+  DateTime get time => DateTime.fromMillisecondsSinceEpoch(ms);
+
+  Map<String, Object?> toMap() =>
+      {'fromName': fromName, 'toName': toName, 'toUid': toUid, 'byName': byName, 'reason': reason, 'ms': ms};
+
+  factory HostChange.fromMap(Map<String, dynamic> m) => HostChange(
+        fromName: (m['fromName'] as String?) ?? '',
+        toName: (m['toName'] as String?) ?? '',
+        toUid: (m['toUid'] as String?) ?? '',
+        byName: (m['byName'] as String?) ?? '',
+        reason: (m['reason'] as String?) ?? '',
+        ms: (m['ms'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// Invite list after a change of host: the new host leaves the list (hosts
+/// are not marked), the old host joins it so they still see the meeting.
+List<String> inviteesAfterHostChange(List<String> invitees, {required String newHostCode, required String oldHostCode}) {
+  final out = {...invitees}..remove(newHostCode);
+  if (oldHostCode.isNotEmpty && oldHostCode != newHostCode) out.add(oldHostCode);
+  return out.toList()..sort();
+}
+
+/// A free Jitsi Meet link with a hard-to-guess room name.
+String newJitsiLink({Random? random}) {
+  const chars = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  final r = random ?? Random.secure();
+  final room = List.generate(12, (_) => chars[r.nextInt(chars.length)]).join();
+  return 'https://meet.jit.si/CoordiNet-$room';
+}
+
+bool isJitsiLink(String link) => link.contains('meet.jit.si/');
 
 /// Kinds of meeting, and which roles may host each.
 class MeetingType {
@@ -231,6 +297,7 @@ const kMeetingTypes = [
   MeetingType('principal_hod', 'Principal → HODs', ['principal', 'admin']),
   MeetingType('mgmt_all', 'Management → All faculty', ['management', 'admin']),
   MeetingType('mgmt_hod', 'Management → HODs', ['management', 'admin']),
+  MeetingType('one_to_one', 'One-to-one (you and one person)', ['admin', 'management', 'principal', 'hod']),
   MeetingType('custom', 'Choose people', ['admin', 'management', 'principal', 'hod']),
 ];
 
@@ -301,6 +368,7 @@ const kDefaultMinutesTags = {
   'mgmt_hod': 'M-HOD',
   'hod_faculty': 'HOD-F',
   'mgmt_all': 'M-AF',
+  'one_to_one': '1TO1',
   'custom': 'MRM',
 };
 
@@ -538,7 +606,9 @@ class AppDb {
     final v = viewer;
     if (v == null) return Stream.value(const []);
     if (v.viewAll) {
-      return _meetings.snapshots().map((s) => _sorted(s.docs.map(Meeting.fromDoc)));
+      // One-to-one meetings are private: only the two people see them.
+      return _meetings.snapshots().map((s) => _sorted(s.docs.map(Meeting.fromDoc).where((m) =>
+          !m.isOneToOne || m.hostUid == v.uid || (v.code.isNotEmpty && m.invitees.contains(v.code)))));
     }
     final hosted = _meetings.where('hostUid', isEqualTo: v.uid).snapshots();
     if (v.code.isEmpty) return hosted.map((s) => _sorted(s.docs.map(Meeting.fromDoc)));
@@ -587,6 +657,37 @@ class AppDb {
     }
     await _commit(_meetingRef(m.id!).update({...m.toMap(), 'updatedMs': DateTime.now().millisecondsSinceEpoch}));
     return m.id!;
+  }
+
+  /// Hands the meeting to another invited person. [byName] is who made the
+  /// change (the host, the admin, or the other person taking over).
+  Future<void> changeHost(Meeting m,
+      {required String newCode, required String newName, required String byName, String reason = ''}) async {
+    final claim = await _fs.collection('codes').doc(docIdForCode(newCode)).get();
+    final uid = (claim.data()?['uid'] as String?) ?? '';
+    if (uid.isEmpty) throw Exception('$newName has not signed in to the app yet, so cannot be the host.');
+    var oldCode = m.hostCode;
+    if (oldCode.isEmpty && m.hostUid.isNotEmpty) {
+      try {
+        oldCode = ((await _fs.collection('users').doc(m.hostUid).get()).data()?['facultyCode'] as String?) ?? '';
+      } catch (_) {}
+    }
+    final change = HostChange(
+      fromName: m.hostName,
+      toName: newName,
+      toUid: uid,
+      byName: byName,
+      reason: reason.trim(),
+      ms: DateTime.now().millisecondsSinceEpoch,
+    );
+    await _commit(_meetingRef(m.id!).update({
+      'hostUid': uid,
+      'hostName': newName,
+      'hostCode': newCode,
+      'invitees': inviteesAfterHostChange(m.invitees, newHostCode: newCode, oldHostCode: oldCode),
+      'hostHistory': FieldValue.arrayUnion([change.toMap()]),
+      'updatedMs': change.ms,
+    }));
   }
 
   /// Saves the structured minutes, and the same as plain text in `minutes`

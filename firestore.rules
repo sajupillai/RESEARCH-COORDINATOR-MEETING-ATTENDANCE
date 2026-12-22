@@ -59,6 +59,13 @@ service cloud.firestore {
       return myCode() != '' && myCode() in meeting(mid).invitees;
     }
 
+    // Only the host fields change (change of host).
+    function hostChangeOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['hostUid', 'hostName', 'hostCode', 'invitees', 'hostHistory', 'updatedMs'])
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.hostUid));
+    }
+
     function canSee(mid) {
       return viewAll() || isHost(mid) || invited(mid);
     }
@@ -185,9 +192,15 @@ service cloud.firestore {
         || (myCode() != '' && myCode() in resource.data.invitees);
       allow create: if canHost() && request.resource.data.hostUid == request.auth.uid;
       allow update: if
-        // the host
+        // the host (may also hand over to someone else)
         (signedIn() && resource.data.hostUid == request.auth.uid
-          && request.resource.data.hostUid == request.auth.uid)
+          && (request.resource.data.hostUid == request.auth.uid || hostChangeOnly()))
+        // the admin changes the host
+        || (isAdmin() && 'hostUid' in resource.data && hostChangeOnly())
+        // one-to-one: the other person takes over, if the host allowed it
+        || (myCode() != '' && myCode() in resource.data.invitees
+          && resource.data.get('allowTakeover', false) == true
+          && request.resource.data.hostUid == request.auth.uid && hostChangeOnly())
         // an invited person tapping Join (only the count changes)
         || (myCode() != '' && myCode() in resource.data.invitees
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presentCount']))

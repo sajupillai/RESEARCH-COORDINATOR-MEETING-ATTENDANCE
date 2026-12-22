@@ -62,6 +62,7 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
         NoticeKind.fundingNew => (Icons.campaign, Colors.purple),
         NoticeKind.fundingDeadline => (Icons.hourglass_bottom, Colors.deepOrange),
         NoticeKind.profile => (Icons.person_search, Colors.blue),
+        NoticeKind.host => (Icons.manage_accounts, Colors.teal),
       };
 
   String _ago(DateTime t) {

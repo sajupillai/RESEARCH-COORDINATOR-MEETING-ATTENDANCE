@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:intl/intl.dart';
@@ -9,6 +11,7 @@ import '../session.dart';
 import 'dept_filter.dart';
 import 'faculty_tab.dart';
 import 'geo_photo.dart';
+import 'host_change.dart';
 import 'meetings_tab.dart';
 import 'minutes_screen.dart';
 import 'photo_widgets.dart';
@@ -28,7 +31,11 @@ class MeetingDetailScreen extends StatefulWidget {
 class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
   late final Stream<Meeting?> _meetingStream = AppDb.instance.meetingStream(widget.meetingId);
   late final Stream<List<AttendanceEntry>> _attStream = AppDb.instance.attendanceStream(widget.meetingId);
-  late final Stream<List<Faculty>> _facStream = AppDb.instance.facultyStream();
+  // A faculty member who was made host cannot read the whole faculty list:
+  // then the lists show faculty codes instead of names.
+  late final Stream<List<Faculty>> _facStream = AppDb.instance.facultyStream().transform(
+      StreamTransformer<List<Faculty>, List<Faculty>>.fromHandlers(handleError: (e, st, sink) => sink.add(const [])));
+  Map<String, Faculty> _facultyMap = const {};
 
   Meeting? _meeting;
   List<AttendanceEntry> _present = [];
@@ -244,6 +251,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
               return const Scaffold(body: Center(child: CircularProgressIndicator()));
             }
             final faculty = {for (final f in fs.data!) f.code: f};
+            _facultyMap = faculty;
             _meeting = ms.data;
             _departments = departmentsOf(fs.data!);
             if (!_departments.contains(_dept)) _dept = 'All';
@@ -307,6 +315,7 @@ class _MeetingDetailScreenState extends State<MeetingDetailScreen> {
                 style: Theme.of(context).textTheme.bodyMedium,
               ),
             ),
+            HostCard(meeting: m, faculty: _facultyMap),
             if (m.isOnline) _OnlineCard(meeting: m, onJoin: _join, invited: _invitedMe),
             _AgendaCard(meeting: m, canEdit: _canEdit),
             MinutesFilesCard(meeting: m, canEdit: _canEdit),
@@ -414,6 +423,7 @@ class _MyStatusView extends StatelessWidget {
             style: Theme.of(context).textTheme.bodyMedium,
           ),
         ),
+        if (m.isOneToOne || m.hostHistory.isNotEmpty) HostCard(meeting: m),
         if (m.isOnline) _OnlineCard(meeting: m, onJoin: onJoin, invited: invited),
         if (me.facultyCode.isNotEmpty)
           StreamBuilder<AttendanceEntry?>(
@@ -469,7 +479,7 @@ class _OnlineCard extends StatelessWidget {
           const SizedBox(width: 12),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(m.mode == 'hybrid' ? 'In person and online' : 'Online meeting',
+              Text('${m.mode == 'hybrid' ? 'In person and online' : 'Online meeting'}${isJitsiLink(m.onlineLink) ? ' · Jitsi (free)' : ''}',
                   style: const TextStyle(fontWeight: FontWeight.w600)),
               Text(
                 m.hasEnded

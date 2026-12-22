@@ -371,4 +371,26 @@ void main() {
     expect(q.orcid, '0000-0002-1825-0097');
     expect(() => parseScopusAuthor({}), throwsA(isA<String>()));
   });
+
+  test('change of host: invite list and history', () {
+    expect(inviteesAfterHostChange(['B', 'C'], newHostCode: 'B', oldHostCode: 'A'), ['A', 'C']);
+    expect(inviteesAfterHostChange(['B'], newHostCode: 'B', oldHostCode: ''), <String>[]);
+    const h = HostChange(fromName: 'Dr. K. Mani', toName: 'Saju S', toUid: 'u2', byName: 'Dr. K. Mani', reason: 'Leave', ms: 5);
+    final back = HostChange.fromMap(Map<String, dynamic>.from(h.toMap()));
+    expect(back.toName, 'Saju S');
+    expect(back.reason, 'Leave');
+    expect(back.ms, 5);
+    expect(meetingType('one_to_one').label, startsWith('One-to-one'));
+    expect(typesFor('hod').any((t) => t.id == 'one_to_one'), isTrue);
+    expect(typesFor('faculty'), isEmpty);
+  });
+
+  test('free Jitsi link', () {
+    final a = newJitsiLink(), b = newJitsiLink();
+    expect(a, startsWith('https://meet.jit.si/CoordiNet-'));
+    expect(a.length, 'https://meet.jit.si/CoordiNet-'.length + 12);
+    expect(a == b, isFalse);
+    expect(isJitsiLink(a), isTrue);
+    expect(isJitsiLink('https://meet.google.com/abc'), isFalse);
+  });
 }
