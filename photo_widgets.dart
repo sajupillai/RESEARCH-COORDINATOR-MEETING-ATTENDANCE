@@ -6,6 +6,7 @@ import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import '../db.dart';
+import 'camera_capture.dart';
 
 /// Round faculty photo; shows the first letter of the name when there is no photo.
 class FacultyAvatar extends StatefulWidget {
@@ -147,6 +148,13 @@ Future<bool> savePhotoBytes(BuildContext context, String code, Uint8List bytes) 
 
 /// Takes a photo with the camera, or picks one from the gallery, and saves it.
 Future<bool> takeOrPickPhoto(BuildContext context, String code, {required bool camera}) async {
+  // Laptop / web: open the webcam with a live preview (the browser's
+  // "camera" option would only show a file chooser).
+  if (camera && kIsWeb) {
+    final shot = await captureWithCamera(context);
+    if (shot == null || !context.mounted) return false;
+    return savePhotoBytes(context, code, shot);
+  }
   try {
     final file = await ImagePicker().pickImage(
       source: camera ? ImageSource.camera : ImageSource.gallery,
