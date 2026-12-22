@@ -160,9 +160,9 @@ void main() {
   });
 
   test('meeting types follow the role', () {
-    expect(typesFor('hod').map((t) => t.id), ['hod_faculty', 'custom']);
-    expect(typesFor('principal').map((t) => t.id), ['principal_hod', 'custom']);
-    expect(typesFor('management').map((t) => t.id), ['mgmt_all', 'mgmt_hod', 'custom']);
+    expect(typesFor('hod').map((t) => t.id), ['hod_faculty', 'one_to_one', 'custom']);
+    expect(typesFor('principal').map((t) => t.id), ['principal_hod', 'one_to_one', 'custom']);
+    expect(typesFor('management').map((t) => t.id), ['mgmt_all', 'mgmt_hod', 'one_to_one', 'custom']);
     expect(typesFor('faculty'), isEmpty);
     expect(typesFor('coordinator').length, kMeetingTypes.length);
     expect(roleName('coordinator'), 'Admin');
