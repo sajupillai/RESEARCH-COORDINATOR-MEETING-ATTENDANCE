@@ -371,7 +371,12 @@ class _HomePageState extends State<HomePage> {
         title: const LogoTitle('CoordiNet', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: const [RefreshButton(), NotificationBell(), SizedBox(width: 4)],
       ),
-      body: StreamBuilder<List<Meeting>>(
+      // Swipe left on Home to go to Meetings (then keep swiping through the tabs).
+      body: GestureDetector(
+        onHorizontalDragEnd: (d) {
+          if ((d.primaryVelocity ?? 0) < -350) widget.onOpen('meet', 'Meetings');
+        },
+        child: StreamBuilder<List<Meeting>>(
         stream: _meetings,
         builder: (context, snap) {
           final meetings = snap.data ?? const <Meeting>[];
@@ -468,6 +473,7 @@ class _HomePageState extends State<HomePage> {
             ),
           ]);
         },
+      ),
       ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: 0,

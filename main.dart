@@ -124,6 +124,26 @@ class _HomeScreenState extends State<HomeScreen> {
   final _historyKey = GlobalKey<HistoryScreenState>();
   final _dashboardKey = GlobalKey<DashboardTabState>();
 
+  // Swipe left / right between the tabs of a portfolio.
+  PageController? _pager;
+  String _pagerFor = '';
+  double _edgePull = 0; // how far the first tab was pulled right (to go Home)
+
+  PageController _pagerAt(String key, int page) {
+    if (_pager == null || _pagerFor != key) {
+      final old = _pager;
+      if (old != null) WidgetsBinding.instance.addPostFrameCallback((_) => old.dispose());
+      _pager = PageController(initialPage: page);
+      _pagerFor = key;
+    }
+    return _pager!;
+  }
+
+  void _goHome() => setState(() {
+        _portfolio = null;
+        _edgePull = 0;
+      });
+
   StreamSubscription<List<FundingCall>>? _callsSub;
 
   void _setViewer() {
@@ -159,6 +179,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void dispose() {
     _callsSub?.cancel();
+    _pager?.dispose();
     MeetingSync.stop();
     super.dispose();
   }
@@ -186,6 +207,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (_portfolio == null) {
+      _pagerFor = ''; // open the next portfolio at the tab asked for
       return HomePage(
         user: u,
         onOpen: (p, [tab]) => setState(() {
@@ -260,10 +282,37 @@ class _HomeScreenState extends State<HomeScreen> {
       child: Scaffold(
         body: ValueListenableBuilder<int>(
           valueListenable: AppRefresh.tick,
-          builder: (_, tick, __) => KeyedSubtree(
-            key: ValueKey('tabs$tick'),
-            child: IndexedStack(index: index, children: [for (final t in tabs) t.$1]),
-          ),
+          builder: (_, tick, __) {
+            final pages = [for (final t in tabs.skip(1)) _KeepAlive(child: t.$1)];
+            return KeyedSubtree(
+              key: ValueKey('tabs$tick'),
+              // Pulling the first tab to the right goes back to Home.
+              child: NotificationListener<ScrollNotification>(
+                onNotification: (n) {
+                  if (n.depth != 0 || n.metrics.axis != Axis.horizontal) return false;
+                  if (n is OverscrollNotification && n.overscroll < 0 && index == 1) {
+                    _edgePull += -n.overscroll;
+                    if (_edgePull > 40) _goHome();
+                  } else if (n is ScrollEndNotification) {
+                    _edgePull = 0;
+                  }
+                  return false;
+                },
+                child: PageView(
+                  controller: _pagerAt('$_portfolio-${tabs.length}-$tick', index - 1),
+                  physics: const ClampingScrollPhysics(),
+                  onPageChanged: (p) {
+                    final i = p + 1;
+                    setState(() => _index = i);
+                    if (tabs[i].$1 is ReportsTab) _reportsKey.currentState?.reload();
+                    if (tabs[i].$1 is HistoryScreen) _historyKey.currentState?.reload();
+                    if (tabs[i].$1 is DashboardTab) _dashboardKey.currentState?.reload();
+                  },
+                  children: pages,
+                ),
+              ),
+            );
+          },
         ),
         bottomNavigationBar: NavigationBar(
           selectedIndex: index,
@@ -273,11 +322,12 @@ class _HomeScreenState extends State<HomeScreen> {
               setState(() => _portfolio = null);
               return;
             }
-            setState(() => _index = i);
-            // Meetings and Faculty update live; these are refreshed on open.
-            if (tabs[i].$1 is ReportsTab) _reportsKey.currentState?.reload();
-            if (tabs[i].$1 is HistoryScreen) _historyKey.currentState?.reload();
-            if (tabs[i].$1 is DashboardTab) _dashboardKey.currentState?.reload();
+            // Slide to the tab; onPageChanged refreshes it.
+            if (_pager?.hasClients ?? false) {
+              _pager!.animateToPage(i - 1, duration: const Duration(milliseconds: 280), curve: Curves.easeOutCubic);
+            } else {
+              setState(() => _index = i);
+            }
           },
           destinations: [for (final t in tabs) t.$2],
         ),
@@ -705,4 +755,24 @@ class _ErrorScreen extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// Keeps a swiped-away tab alive, so it does not reload or lose its place.
+class _KeepAlive extends StatefulWidget {
+  final Widget child;
+  const _KeepAlive({required this.child});
+
+  @override
+  State<_KeepAlive> createState() => _KeepAliveState();
+}
+
+class _KeepAliveState extends State<_KeepAlive> with AutomaticKeepAliveClientMixin {
+  @override
+  bool get wantKeepAlive => true;
+
+  @override
+  Widget build(BuildContext context) {
+    super.build(context);
+    return widget.child;
+  }
 }
