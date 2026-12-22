@@ -16,7 +16,7 @@ dependencies:
   flutter_local_notifications: ^23.2.0  # Meeting reminders on the phone
   timezone: ^0.11.0          # Times for scheduled reminders
   image_picker: ^1.2.4       # Faculty photos (camera or gallery)
-  desktop_drop: ^0.9.2       # Drag a photo onto the profile picture (web)
+  desktop_drop: ^0.8.1       # Drag a photo onto the profile picture (web)
   geolocator: ^14.2.0        # GPS position for geotagged meeting photos
   geocoding: ^5.1.0          # Address from the GPS position
   image: ^4.9.1              # Stamps date, time and place on the photo

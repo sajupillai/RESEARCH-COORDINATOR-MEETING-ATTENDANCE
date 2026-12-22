@@ -128,16 +128,14 @@ class _MeScreenState extends State<MeScreen> {
       ]),
     );
     return DropTarget(
-      acceptedKinds: const {DropItemKind.file},
-      onDrop: (details) async {
+      onDragEntered: (_) => setState(() => _dragging = true),
+      onDragExited: (_) => setState(() => _dragging = false),
+      onDragDone: (details) async {
         setState(() => _dragging = false);
-        if (_needCode()) return;
-        for (final item in details.items.whereType<DropFileItem>()) {
-          final bytes = await item.file.readAsBytes();
-          if (!mounted) return;
-          await _run(() => savePhotoBytes(context, _code, bytes));
-          break;
-        }
+        if (_needCode() || details.files.isEmpty) return;
+        final bytes = await details.files.first.readAsBytes();
+        if (!mounted) return;
+        await _run(() => savePhotoBytes(context, _code, bytes));
       },
       child: withBadge,
     );
