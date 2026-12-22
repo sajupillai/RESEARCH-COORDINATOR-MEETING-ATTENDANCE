@@ -98,7 +98,7 @@ class _LoginActivityScreenState extends State<LoginActivityScreen> {
           t.format(s.loginTime),
           s.logoutTime == null ? '' : t.format(s.logoutTime!),
           t.format(s.lastSeen),
-          durationText(s.length),
+          loginDurationText(s.length),
         ],
     ]);
   }
@@ -123,7 +123,7 @@ class _LoginActivityScreenState extends State<LoginActivityScreen> {
                 title: Text(name, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 18)),
                 subtitle: Text(snap.connectionState != ConnectionState.done
                     ? 'Loading…'
-                    : 'This week: ${week.length} logins · ${durationText(weekTime)}  ·  last 30 days: ${list.length}'),
+                    : 'This week: ${week.length} logins · ${loginDurationText(weekTime)}  ·  last 30 days: ${list.length}'),
               ),
               if (snap.hasError) const Padding(padding: EdgeInsets.all(16), child: Text('Could not load the history.')),
               Expanded(
@@ -135,7 +135,7 @@ class _LoginActivityScreenState extends State<LoginActivityScreen> {
                           color: s.isOnline(now) ? Colors.green : Colors.grey),
                       title: Text('${d.format(s.loginTime)} · ${s.platform}'),
                       subtitle: Text('${t.format(s.loginTime)} → ${_outText(s, now)}'),
-                      trailing: Text(durationText(s.length)),
+                      trailing: Text(loginDurationText(s.length)),
                     ),
                 ]),
               ),

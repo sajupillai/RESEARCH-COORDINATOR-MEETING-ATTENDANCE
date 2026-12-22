@@ -400,13 +400,13 @@ void main() {
     final inMs = DateTime(2026, 12, 22, 9, 2).millisecondsSinceEpoch;
     final open = LoginSession(id: 'a', uid: 'u', name: 'M', inMs: inMs, lastSeenMs: DateTime(2026, 12, 22, 9, 58).millisecondsSinceEpoch);
     expect(open.isOnline(now), isTrue);
-    expect(durationText(open.length), '56 m');
+    expect(loginDurationText(open.length), '56 m');
     final closed = LoginSession(id: 'b', uid: 'u', name: 'M', inMs: inMs, lastSeenMs: DateTime(2026, 12, 22, 9, 30).millisecondsSinceEpoch);
     expect(closed.isOnline(now), isFalse);
     final out = LoginSession(id: 'c', uid: 'u', name: 'M', inMs: inMs, outMs: DateTime(2026, 12, 22, 11, 37).millisecondsSinceEpoch);
     expect(out.isOnline(now), isFalse);
-    expect(durationText(out.length), '2 h 35 m');
-    expect(durationText(Duration.zero), 'under 1 m');
+    expect(loginDurationText(out.length), '2 h 35 m');
+    expect(loginDurationText(Duration.zero), 'under 1 m');
     expect(LoginSession.fromMap('x', {'uid': 'u', 'name': 'N', 'inMs': 5}).platform, '');
   });
 }

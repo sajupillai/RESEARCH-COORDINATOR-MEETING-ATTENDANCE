@@ -51,7 +51,7 @@ class LoginSession {
 }
 
 /// "2 h 35 m", "25 m", "under 1 m"
-String durationText(Duration d) {
+String loginDurationText(Duration d) {
   if (d.inMinutes < 1) return 'under 1 m';
   final h = d.inHours, m = d.inMinutes % 60;
   return h == 0 ? '$m m' : (m == 0 ? '$h h' : '$h h $m m');
