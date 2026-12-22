@@ -154,7 +154,7 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
                         : () => shareCsv('Research_profiles_${DateFormat('yyyyMMdd').format(DateTime.now())}.csv',
                             profileRows(withData)),
                     icon: Icon(kIsWeb ? Icons.download : Icons.table_view),
-                    label: Text(kIsWeb ? 'Download Excel' : 'Excel'),
+                    label: Text(kIsWeb ? 'Download all (Excel)' : 'All (Excel)'),
                   ),
                 ]),
               ),

@@ -12,6 +12,7 @@ import 'package:share_plus/share_plus.dart';
 import 'csv_utils.dart';
 import 'db.dart';
 import 'download.dart';
+import 'research_profile.dart';
 import 'rnd.dart';
 import 'session.dart';
 
@@ -27,6 +28,7 @@ Future<int> downloadAllData() async {
   final calls = await db.fundingCallsStream().first;
   final projects = await RndDb.instance.projectsStream().first;
   final pubs = await RndDb.instance.pubsStream().first;
+  final profiles = await ResearchDb.instance.allStream().first;
   final byMeeting = {for (final m in meetings) m.id: m};
 
   final sheets = <String, List<List<Object?>>>{
@@ -104,6 +106,7 @@ Future<int> downloadAllData() async {
           p.impactFactor ?? '', p.number, p.link, p.attachments.map((a) => a.name).join('; '),
         ],
     ],
+    '8_Research_profiles_citations.csv': profileRows(profiles.where((p) => !p.isEmpty).toList()),
   };
 
   final zip = Archive();
