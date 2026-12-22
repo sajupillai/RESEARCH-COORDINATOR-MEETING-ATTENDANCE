@@ -12,58 +12,61 @@ import 'page_banner.dart';
 
 /// Profile icon in every app bar: shows who is logged in, My attendance,
 /// App users (coordinators only) and Log out.
-class AccountButton extends StatelessWidget {
-  const AccountButton({super.key});
+/// Asks, then logs out.
+Future<void> confirmLogout(BuildContext context) async {
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Log out?'),
+      content: const Text('You will need your email and password to log in again.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
+      ],
+    ),
+  );
+  if (ok == true) await Session.instance.signOut();
+}
 
-  Future<void> _logout(BuildContext context) async {
-    final ok = await showDialog<bool>(
+/// Turns the fingerprint lock on or off (Android); explains on the web.
+Future<void> toggleFingerprintLock(BuildContext context) async {
+  if (kIsWeb) {
+    // The website cannot use the fingerprint: point to the Android app.
+    final go = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('Log out?'),
-        content: const Text('You will need your email and password to log in again.'),
+        title: const Text('Fingerprint lock needs the Android app'),
+        content: const Text('You are using the web version of CoordiNet. On an Android phone, '
+            'install the app with the “Download app” button, then turn on Fingerprint lock from this menu.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Log out')),
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Get the Android app')),
         ],
       ),
     );
-    if (ok == true) await Session.instance.signOut();
+    if (go == true) await launchUrl(Uri.parse(kInstallLink), mode: LaunchMode.externalApplication);
+    return;
   }
+  final u = Session.instance.current!;
+  final messenger = ScaffoldMessenger.of(context);
+  final on = await AppLock.instance.isOn(u.uid);
+  if (!on && !await AppLock.instance.available()) {
+    messenger.showSnackBar(const SnackBar(
+        content: Text('Set up a fingerprint, face or screen lock in your phone settings first.')));
+    return;
+  }
+  final now = await AppLock.instance.setOn(u.uid, !on);
+  messenger.showSnackBar(SnackBar(
+      content: Text(now
+          ? 'Fingerprint lock is on. CoordiNet will ask for it when it opens.'
+          : on
+              ? 'Fingerprint lock is off.'
+              : 'Fingerprint lock was not turned on.')));
+}
 
-  Future<void> _toggleLock(BuildContext context) async {
-    if (kIsWeb) {
-      // The website cannot use the fingerprint: point to the Android app.
-      final go = await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          title: const Text('Fingerprint lock needs the Android app'),
-          content: const Text('You are using the web version of CoordiNet. On an Android phone, '
-              'install the app with the “Download app” button, then turn on Fingerprint lock from this menu.'),
-          actions: [
-            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Close')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Get the Android app')),
-          ],
-        ),
-      );
-      if (go == true) await launchUrl(Uri.parse(kInstallLink), mode: LaunchMode.externalApplication);
-      return;
-    }
-    final u = Session.instance.current!;
-    final messenger = ScaffoldMessenger.of(context);
-    final on = await AppLock.instance.isOn(u.uid);
-    if (!on && !await AppLock.instance.available()) {
-      messenger.showSnackBar(const SnackBar(
-          content: Text('Set up a fingerprint, face or screen lock in your phone settings first.')));
-      return;
-    }
-    final now = await AppLock.instance.setOn(u.uid, !on);
-    messenger.showSnackBar(SnackBar(
-        content: Text(now
-            ? 'Fingerprint lock is on. CoordiNet will ask for it when it opens.'
-            : on
-                ? 'Fingerprint lock is off.'
-                : 'Fingerprint lock was not turned on.')));
-  }
+
+class AccountButton extends StatelessWidget {
+  const AccountButton({super.key});
 
   @override
   Widget build(BuildContext context) {
@@ -89,7 +92,7 @@ class AccountButton extends StatelessWidget {
           case 'share':
             shareThisApp();
           case 'lock':
-            _toggleLock(context);
+            toggleFingerprintLock(context);
           case 'barcode':
             () async {
               final f = await AppDb.instance.getFaculty(u!.facultyCode).catchError((Object _) => null);
@@ -98,7 +101,7 @@ class AccountButton extends StatelessWidget {
               }
             }();
           case 'logout':
-            _logout(context);
+            confirmLogout(context);
         }
       },
       itemBuilder: (_) => [

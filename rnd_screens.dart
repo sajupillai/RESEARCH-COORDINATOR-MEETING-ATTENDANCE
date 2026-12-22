@@ -990,3 +990,18 @@ class _PubFormState extends State<_PubForm> {
     );
   }
 }
+
+/// Opens the "Add publication / patent" form and saves what is entered.
+Future<void> addPublication(BuildContext context) async {
+  final saved = await Navigator.push<Publication>(
+    context,
+    MaterialPageRoute(fullscreenDialog: true, builder: (_) => const _PubForm()),
+  );
+  if (saved == null) return;
+  try {
+    await RndDb.instance.savePub(saved);
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Publication saved.')));
+  } catch (e) {
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));
+  }
+}

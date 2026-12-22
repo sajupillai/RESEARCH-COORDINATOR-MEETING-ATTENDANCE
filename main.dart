@@ -16,6 +16,7 @@ import 'export_all.dart';
 import 'screens/faculty_tab.dart';
 import 'screens/funding_tab.dart';
 import 'screens/history_screen.dart';
+import 'screens/home_page.dart';
 import 'screens/login_screen.dart';
 import 'screens/meetings_tab.dart';
 import 'screens/notifications_screen.dart';
@@ -180,7 +181,7 @@ class _HomeScreenState extends State<HomeScreen> {
     );
 
     if (_portfolio == null) {
-      return _PortfolioHome(
+      return HomePage(
         user: u,
         onOpen: (p, [tab]) => setState(() {
           _portfolio = p;

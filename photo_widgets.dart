@@ -1,6 +1,8 @@
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
+import 'package:image/image.dart' as img;
 import 'package:image_picker/image_picker.dart';
 
 import '../db.dart';
@@ -113,6 +115,54 @@ Future<bool> pickFacultyPhoto(BuildContext context, String code, {bool hasPhoto 
   } catch (e) {
     if (context.mounted) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save the photo: $e')));
+    }
+    return false;
+  }
+}
+
+/// Square, small JPEG (320 px, about 20–50 KB) from any picture.
+Uint8List squarePhoto(Uint8List bytes) {
+  final image = img.decodeImage(bytes);
+  if (image == null) throw 'That file is not a picture.';
+  final side = image.width < image.height ? image.width : image.height;
+  final square = img.copyCrop(image,
+      x: (image.width - side) ~/ 2, y: (image.height - side) ~/ 2, width: side, height: side);
+  final small = side > 320 ? img.copyResize(square, width: 320, height: 320) : square;
+  return Uint8List.fromList(img.encodeJpg(small, quality: 75));
+}
+
+/// Saves a picture (dropped, or chosen) as this faculty code's photo.
+Future<bool> savePhotoBytes(BuildContext context, String code, Uint8List bytes) async {
+  final messenger = ScaffoldMessenger.of(context);
+  try {
+    final jpeg = await compute(squarePhoto, bytes);
+    await AppDb.instance.savePhoto(code, jpeg);
+    messenger.showSnackBar(const SnackBar(content: Text('Photo updated')));
+    return true;
+  } catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('Could not use that picture: $e')));
+    return false;
+  }
+}
+
+/// Takes a photo with the camera, or picks one from the gallery, and saves it.
+Future<bool> takeOrPickPhoto(BuildContext context, String code, {required bool camera}) async {
+  try {
+    final file = await ImagePicker().pickImage(
+      source: camera ? ImageSource.camera : ImageSource.gallery,
+      preferredCameraDevice: CameraDevice.front,
+      maxWidth: 900,
+      maxHeight: 900,
+      imageQuality: 85,
+      requestFullMetadata: false,
+    );
+    if (file == null) return false;
+    final bytes = await file.readAsBytes();
+    if (!context.mounted) return false;
+    return savePhotoBytes(context, code, bytes);
+  } catch (e) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not open the camera or gallery: $e')));
     }
     return false;
   }
