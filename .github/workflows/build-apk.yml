@@ -66,6 +66,9 @@ jobs:
           sed -i 's|<title>[^<]*</title>|<title>CoordiNet</title>|' web/index.html
           sed -i 's|"name": "[^"]*"|"name": "CoordiNet"|; s|"short_name": "[^"]*"|"short_name": "CoordiNet"|' web/manifest.json
 
+      - name: App icon (KIT logo)
+        run: dart run flutter_launcher_icons
+
       - name: Camera permission and app name
         run: |
           M=android/app/src/main/AndroidManifest.xml
