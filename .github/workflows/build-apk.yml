@@ -236,6 +236,7 @@ jobs:
           flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=BUILD=${{ github.run_number }}
           # Privacy policy for the Play Store listing: https://<owner>.github.io/<repo>/privacy.html
           cp privacy.html build/web/privacy.html
+          cp delete-account.html build/web/delete-account.html
           # Install page with a clean link: https://<owner>.github.io/<repo>/install/
           mkdir -p build/web/install && cp install/index.html build/web/install/index.html
 

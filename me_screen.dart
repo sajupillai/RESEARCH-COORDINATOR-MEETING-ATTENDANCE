@@ -2,7 +2,9 @@ import 'dart:typed_data';
 
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../db.dart';
 import '../session.dart';
@@ -240,9 +242,58 @@ class _MeScreenState extends State<MeScreen> {
               title: const Text('Log out', style: TextStyle(color: Color(0xFFB42318))),
               onTap: () => confirmLogout(context),
             ),
+            ListTile(
+              leading: const Icon(Icons.person_remove_outlined, color: Color(0xFFB42318)),
+              title: const Text('Delete my account', style: TextStyle(color: Color(0xFFB42318))),
+              subtitle: const Text('Ask for your account and personal data to be deleted'),
+              onTap: () => _requestDeletion(context),
+            ),
           ]),
         ),
       ]),
     );
   }
+}
+
+/// Google Play account deletion: records the request for the admin, opens an
+/// email to the help desk, and signs the person out.
+Future<void> _requestDeletion(BuildContext context) async {
+  final u = Session.instance.current;
+  if (u == null) return;
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => AlertDialog(
+      title: const Text('Delete my account?'),
+      content: const Text('Your login, profile, photo, research profile and login records will be deleted within 30 days. '
+          'Attendance already in meeting reports may be kept as an institute record.\n\nYou will be signed out now.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+        FilledButton(
+          style: FilledButton.styleFrom(backgroundColor: const Color(0xFFB42318)),
+          onPressed: () => Navigator.pop(ctx, true),
+          child: const Text('Request deletion'),
+        ),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  try {
+    await FirebaseFirestore.instance.collection('deletionRequests').doc(u.uid).set({
+      'uid': u.uid,
+      'name': u.name,
+      'email': u.email,
+      'code': u.facultyCode,
+      'ms': DateTime.now().millisecondsSinceEpoch,
+    }).timeout(const Duration(seconds: 10));
+  } catch (_) {}
+  final mail = Uri(
+    scheme: 'mailto',
+    path: 'sajube82@gmail.com',
+    query: 'subject=${Uri.encodeComponent('Delete my CoordiNet account')}'
+        '&body=${Uri.encodeComponent('Please delete my CoordiNet account.\nName: ${u.name}\nEmail: ${u.email}\nFaculty code: ${u.facultyCode}')}',
+  );
+  try {
+    await launchUrl(mail, mode: LaunchMode.externalApplication);
+  } catch (_) {}
+  await Session.instance.signOut();
 }
