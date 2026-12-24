@@ -1,9 +1,10 @@
-import 'dart:io';
+import 'dart:convert';
+import 'dart:typed_data';
 
-import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
 
 import 'db.dart';
+import 'download.dart';
 
 String _esc(Object? v) {
   final s = (v ?? '').toString();
@@ -19,13 +20,16 @@ String toCsv(List<List<Object?>> rows) =>
 /// Writes a CSV (opens in Excel / Google Sheets) and opens the Android share sheet.
 Future<void> shareCsv(String fileName, List<List<Object?>> rows,
     {String? message}) async {
-  final dir = await getTemporaryDirectory();
   final safe = fileName.replaceAll(RegExp(r'[^A-Za-z0-9 _.\-]'), '_');
-  final file = File('${dir.path}/$safe');
   // BOM so Excel shows non-English names correctly.
-  await file.writeAsString('﻿${toCsv(rows)}');
-  await Share.shareXFiles([XFile(file.path, mimeType: 'text/csv')],
-      text: message);
+  final bytes = Uint8List.fromList(utf8.encode('\uFEFF${toCsv(rows)}'));
+  // Web version (laptop): download the file. Phone: share it.
+  if (downloadBytes(bytes, safe, 'text/csv')) return;
+  await SharePlus.instance.share(ShareParams(
+    files: [XFile.fromData(bytes, mimeType: 'text/csv', name: safe)],
+    fileNameOverrides: [safe],
+    text: message,
+  ));
 }
 
 /// Splits one CSV line, supporting quoted fields. Tabs also work

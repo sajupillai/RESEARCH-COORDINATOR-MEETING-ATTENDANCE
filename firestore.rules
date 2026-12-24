@@ -1,0 +1,384 @@
+rules_version = '2';
+
+// Security rules for CoordiNet.
+// Paste this whole file into Firebase console -> Firestore Database -> Rules -> Publish.
+//
+// Roles: admin, management, principal, hod, faculty ('coordinator' = old name of admin).
+// - Admin sets roles and manages the faculty list and funding calls.
+// - Meetings are private: only the host, the invited faculty, management and
+//   the admin can see a meeting. Only the host can change it.
+// - Invited faculty can mark themselves present by tapping Join (online meetings).
+// - Each faculty code belongs to one account (codes/{code}).
+// - Privacy: faculty see only their own attendance, photo and R&D records.
+//   HOD sees their department's R&D records and the meetings they host;
+//   principal, management and admin see more (see each section).
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function me() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data;
+    }
+
+    function hasProfile() {
+      return signedIn() && exists(/databases/$(database)/documents/users/$(request.auth.uid));
+    }
+
+    function role() {
+      return hasProfile() ? me().role : '';
+    }
+
+    function isAdmin() {
+      return role() in ['admin', 'coordinator'];
+    }
+
+    function viewAll() {
+      return role() in ['admin', 'coordinator', 'management'];
+    }
+
+    function canHost() {
+      return role() in ['admin', 'coordinator', 'management', 'principal', 'hod'];
+    }
+
+    function myCode() {
+      return hasProfile() ? me().facultyCode : '';
+    }
+
+    function meeting(mid) {
+      return get(/databases/$(database)/documents/meetings/$(mid)).data;
+    }
+
+    function isHost(mid) {
+      return signedIn() && meeting(mid).hostUid == request.auth.uid;
+    }
+
+    function invited(mid) {
+      return myCode() != '' && myCode() in meeting(mid).invitees;
+    }
+
+    // Only the host fields change (change of host).
+    function hostChangeOnly() {
+      return request.resource.data.diff(resource.data).affectedKeys()
+          .hasOnly(['hostUid', 'hostName', 'hostCode', 'invitees', 'hostHistory', 'updatedMs'])
+        && exists(/databases/$(database)/documents/users/$(request.resource.data.hostUid));
+    }
+
+    function canSee(mid) {
+      return viewAll() || isHost(mid) || invited(mid);
+    }
+
+    // Department of the signed-in user, from their faculty record.
+    function myDept() {
+      return hasProfile() && me().get('codeId', '') != ''
+        && exists(/databases/$(database)/documents/faculty/$(me().codeId))
+        ? get(/databases/$(database)/documents/faculty/$(me().codeId)).data.department
+        : '';
+    }
+
+    // R&D records: owner, admin/management/principal, or the HOD of that department.
+    function canSeeRnd(data) {
+      return signedIn() && (data.ownerUid == request.auth.uid
+        || role() in ['admin', 'coordinator', 'management', 'principal']
+        || (role() == 'hod' && myDept() != '' && data.department == myDept()));
+    }
+
+    // ---------------- Users and codes ----------------
+
+    match /users/{uid} {
+      // Your own profile; hosts need the list to invite people (e.g. all HODs).
+      allow read: if signedIn() && (request.auth.uid == uid || canHost());
+      // Create your own profile: as faculty, or as admin only when you are the
+      // very first account (config/app is created in the same write). Your
+      // faculty code must be locked to you (codes/{code}) in the same write.
+      allow create: if signedIn() && request.auth.uid == uid
+        && (request.resource.data.facultyCode == ''
+            || (getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.uid == uid
+                && getAfter(/databases/$(database)/documents/codes/$(request.resource.data.codeId)).data.code == request.resource.data.facultyCode))
+        && (
+          request.resource.data.role == 'faculty' ||
+          (request.resource.data.role == 'admin'
+            && !exists(/databases/$(database)/documents/config/app)
+            && existsAfter(/databases/$(database)/documents/config/app))
+        );
+      // Admin can change anyone (roles, codes). Everyone else can change their
+      // own name and settings, but not their role or faculty code.
+      allow update: if isAdmin()
+        || (signedIn() && request.auth.uid == uid
+            && request.resource.data.role == resource.data.role
+            && request.resource.data.facultyCode == resource.data.facultyCode);
+      allow delete: if isAdmin();
+    }
+
+    match /codes/{code} {
+      allow read: if signedIn();
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode == request.resource.data.code;
+      allow create, update, delete: if isAdmin();
+    }
+
+    match /config/app {
+      allow read: if signedIn();
+      allow create: if signedIn()
+        && request.resource.data.firstCoordinator == request.auth.uid
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+      allow update, delete: if false;
+    }
+
+    // Minutes reference codes (KIT/HOD-F/...): admin sets them.
+    match /config/minutes {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // One counter per series; a host can only take the next number.
+    match /counters/{id} {
+      allow read: if canHost();
+      allow create: if canHost() && request.resource.data.last == 1;
+      allow update: if canHost() && request.resource.data.last == resource.data.last + 1;
+    }
+
+    // Letterhead versions: admin uploads; everyone signed in can print with them.
+    match /config/letterhead {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+    match /letterheads/{v} {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+      match /img/{part} {
+        allow read: if signedIn();
+        allow write: if isAdmin();
+      }
+    }
+
+    // Institution name, short name and address (admin sets them).
+    // College photo behind the login page and home page: anyone may see it
+    // (the login page shows it before sign-in); only the admin changes it.
+    match /config/campus {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    match /config/institution {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /config/migration {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /faculty/{id} {
+      // Hosts see the faculty list; faculty see only their own record.
+      allow read: if canHost() || (signedIn() && (resource == null || resource.data.code == myCode()));
+      allow write: if isAdmin();
+      // A new account adds itself to the faculty list (its own code only).
+      allow create: if signedIn()
+        && getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.codeId == id
+        && request.resource.data.code == getAfter(/databases/$(database)/documents/users/$(request.auth.uid)).data.facultyCode;
+      // ...and may fill in its department if the admin left it empty.
+      allow update: if signedIn() && resource.data.code == myCode() && resource.data.department == ''
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['department']);
+    }
+
+    // Department list: shown on the sign-up screen, so anyone may read it.
+    match /config/departments {
+      allow read: if true;
+      allow write: if isAdmin();
+    }
+
+    // ---------------- Meetings (private) ----------------
+
+    // Login activity: each device writes its own login / last seen / logout.
+    // Only the admin reads everyone's; a person may read their own.
+    match /logins/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
+      allow create: if signedIn() && request.resource.data.uid == request.auth.uid;
+      allow update: if signedIn() && resource.data.uid == request.auth.uid
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['lastSeenMs', 'outMs']);
+      allow delete: if isAdmin();
+    }
+
+    // Account deletion requests (Google Play): a person files their own; the admin reads and clears them.
+    match /deletionRequests/{uid} {
+      allow create, update: if signedIn() && uid == request.auth.uid && request.resource.data.uid == request.auth.uid;
+      allow read, delete: if isAdmin() || (signedIn() && uid == request.auth.uid);
+    }
+
+    match /meetings/{mid} {
+      allow read: if viewAll()
+        || (signedIn() && resource.data.hostUid == request.auth.uid)
+        || (myCode() != '' && myCode() in resource.data.invitees);
+      allow create: if canHost() && request.resource.data.hostUid == request.auth.uid;
+      allow update: if
+        // the host (may also hand over to someone else)
+        (signedIn() && resource.data.hostUid == request.auth.uid
+          && (request.resource.data.hostUid == request.auth.uid || hostChangeOnly()))
+        // the admin changes the host
+        || (isAdmin() && 'hostUid' in resource.data && hostChangeOnly())
+        // one-to-one: the other person takes over, if the host allowed it
+        || (myCode() != '' && myCode() in resource.data.invitees
+          && resource.data.get('allowTakeover', false) == true
+          && request.resource.data.hostUid == request.auth.uid && hostChangeOnly())
+        // an invited person tapping Join (only the count changes)
+        || (myCode() != '' && myCode() in resource.data.invitees
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['presentCount']))
+        // the admin's one-time copy of old meetings (they have no host yet)
+        || (isAdmin() && !('hostUid' in resource.data));
+      allow delete: if signedIn() && resource.data.hostUid == request.auth.uid;
+
+      match /att/{code} {
+        // Full lists: host, admin, management, principal. Others: only their own mark.
+        allow read: if viewAll() || isHost(mid) || (role() == 'principal' && canSee(mid))
+          || (myCode() != '' && resource != null && resource.data.facultyCode == myCode())
+          || (resource == null && canSee(mid));
+        allow create, update, delete: if isHost(mid) || (isAdmin() && !('hostUid' in meeting(mid)));
+        // Join: an invited person marks only themselves, as 'Online'.
+        allow create: if invited(mid)
+          && request.resource.data.facultyCode == myCode()
+          && request.resource.data.meetingId == mid
+          && request.resource.data.method == 'Online';
+      }
+
+      // Handwritten minutes (scans / photos), split into parts.
+      match /mfiles/{fid} {
+        allow read: if canSee(mid);
+        allow create, delete: if isHost(mid);
+        allow update: if false;
+        match /parts/{n} {
+          allow read: if canSee(mid);
+          allow create, delete: if isHost(mid);
+          allow update: if false;
+        }
+      }
+
+      match /mphotos/{pid} {
+        allow read: if canSee(mid);
+        allow create, delete: if isHost(mid) || (isAdmin() && !('hostUid' in meeting(mid)));
+        allow update: if false;
+      }
+    }
+
+    // Admin and management can read all attendance at once (dashboard, reports).
+    match /{path=**}/att/{code} {
+      allow read: if viewAll();
+    }
+
+    // Old collections from before private meetings: only the admin reads them
+    // (for the one-time copy). Nothing new is written there.
+    match /attendance/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+    match /meetingPhotos/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // ---------------- Action items ----------------
+    // The person named in the minutes reports progress on their action;
+    // the host of that meeting (and admin / management) can read it.
+    match /actreports/{id} {
+      allow read: if viewAll()
+        || (signedIn() && (resource.data.byUid == request.auth.uid || resource.data.hostUid == request.auth.uid));
+      allow create, update: if signedIn() && myCode() != ''
+        && request.resource.data.byUid == request.auth.uid
+        && request.resource.data.byCode == myCode()
+        && request.resource.data.idx is int
+        && id == request.resource.data.meetingId + '_' + string(request.resource.data.idx)
+        && request.resource.data.hostUid == meeting(request.resource.data.meetingId).hostUid
+        && meeting(request.resource.data.meetingId).minutesDoc.items[request.resource.data.idx].actionCode == myCode();
+      allow delete: if false;
+    }
+
+    // ---------------- Funding calls ----------------
+    // Admin manages them; anyone can mark only themselves as "applying".
+    match /fundingCalls/{id} {
+      allow read: if signedIn();
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin() || (signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['applying'])
+        && request.resource.data.applying.diff(resource.data.applying).affectedKeys().hasOnly([request.auth.uid]));
+    }
+
+    // ---------------- Research & Development records ----------------
+    match /projects/{id} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      allow update: if (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.department == resource.data.department) || isAdmin();
+      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+    }
+    match /pubs/{id} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      allow update: if (signedIn() && resource.data.ownerUid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && request.resource.data.department == resource.data.department) || isAdmin();
+      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+    }
+
+    // Research profiles (Scopus, Google Scholar, ResearchGate, ORCID):
+    // one per person, document id = their uid.
+    match /rprofiles/{uid} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && uid == request.auth.uid
+        && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      // The department stays as it was, or follows the person's faculty record.
+      allow update: if (signedIn() && uid == request.auth.uid
+          && request.resource.data.ownerUid == request.auth.uid
+          && (request.resource.data.department == resource.data.department
+            || request.resource.data.department == myDept())) || isAdmin();
+      allow delete: if (signedIn() && uid == request.auth.uid) || isAdmin();
+    }
+
+    // Elsevier (Scopus) API key for "Refresh from Scopus" (admin sets it).
+    match /config/scopus {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Free OpenAlex API key for "Refresh from ORCID" (admin sets it).
+    match /config/openalex {
+      allow read: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    // Files attached to projects and publications (kept in Firestore, split
+    // into parts). Same people as the record can see them.
+    match /rndfiles/{fid} {
+      allow read: if canSeeRnd(resource.data);
+      allow create: if signedIn() && request.resource.data.ownerUid == request.auth.uid
+        && (request.resource.data.department == myDept() || isAdmin());
+      allow update: if false;
+      allow delete: if (signedIn() && resource.data.ownerUid == request.auth.uid) || isAdmin();
+
+      match /parts/{n} {
+        allow read: if canSeeRnd(get(/databases/$(database)/documents/rndfiles/$(fid)).data);
+        allow create: if signedIn()
+          && getAfter(/databases/$(database)/documents/rndfiles/$(fid)).data.ownerUid == request.auth.uid;
+        allow update: if false;
+        allow delete: if signedIn() && (isAdmin()
+          || get(/databases/$(database)/documents/rndfiles/$(fid)).data.ownerUid == request.auth.uid);
+      }
+    }
+
+    // ---------------- Faculty photos ----------------
+    // Admin sets anyone's; everyone can set their own.
+    match /photos/{id} {
+      allow read: if canHost() || (signedIn() && (resource == null || resource.data.code == myCode()));
+      allow create, update: if isAdmin()
+        || (signedIn() && request.resource.data.code == myCode());
+      allow delete: if isAdmin()
+        || (signedIn() && resource.data.code == myCode());
+    }
+  }
+}

@@ -1,9 +1,12 @@
-name: Build Android APK
+name: Build Android APK and web app
 
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+
+permissions:
+  contents: write   # lets the build publish the APK as a GitHub Release
 
 jobs:
   build:
@@ -14,15 +17,33 @@ jobs:
       - name: Put files into Flutter folders
         run: |
           mkdir -p lib/screens test
-          for f in main.dart db.dart qr_parser.dart csv_utils.dart; do
+          for f in main.dart db.dart session.dart reminders.dart notices.dart qr_parser.dart csv_utils.dart rnd.dart app_lock.dart export_all.dart actions.dart institution.dart doi.dart naac.dart download.dart download_stub.dart download_web.dart research_profile.dart login_log.dart campus_photo.dart; do
             [ -f "$f" ] && mv "$f" lib/
           done
-          for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart; do
+          for f in meetings_tab.dart meeting_detail_screen.dart scan_screen.dart faculty_tab.dart reports_tab.dart \
+                   login_screen.dart account_screen.dart history_screen.dart \
+                   dashboard_tab.dart dept_filter.dart photo_widgets.dart \
+                   notifications_screen.dart geo_photo.dart funding_tab.dart \
+                   funding_import.dart minutes_screen.dart rnd_screens.dart page_banner.dart minutes_register.dart id_widgets.dart letterhead_screen.dart actions_screen.dart naac_reports.dart institution_screen.dart research_profile_screen.dart me_screen.dart home_page.dart camera_capture.dart host_change.dart login_activity_screen.dart; do
             [ -f "$f" ] && mv "$f" lib/screens/
           done
           [ -f widget_test.dart ] && mv widget_test.dart test/
           rm -f build-apk.yml
           find lib test -type f
+
+      - name: Add Firebase config (google-services.json)
+        run: |
+          mkdir -p assets/firebase assets/letterhead assets/background assets/logo
+          cp letterhead/*.png assets/letterhead/
+          cp background/*.jpg assets/background/
+          cp logo/*.png assets/logo/
+          echo "Firebase config goes here" > assets/firebase/README.txt
+          if [ -f google-services.json ]; then
+            cp google-services.json assets/firebase/google-services.json
+            echo "google-services.json found and added."
+          else
+            echo "::warning::google-services.json is missing. The app will build, but will show a 'Firebase is not set up' screen. See README -> Firebase setup."
+          fi
 
       - uses: actions/setup-java@v4
         with:
@@ -36,31 +57,194 @@ jobs:
 
       - run: flutter --version
 
-      - name: Create Android platform files
+      - name: Create Android and web platform files
         run: |
           if [ ! -d android ]; then
-            flutter create --platforms=android --org edu.college.rc --project-name faculty_attendance .
+            flutter create --platforms=android,web --org edu.college.rc --project-name faculty_attendance .
           fi
+          # Browser tab title and install name for the web version
+          sed -i 's|<title>[^<]*</title>|<title>CoordiNet</title>|' web/index.html
+          sed -i 's|"name": "[^"]*"|"name": "CoordiNet"|; s|"short_name": "[^"]*"|"short_name": "CoordiNet"|' web/manifest.json
+
+      - name: App icon (KIT logo)
+        run: dart run flutter_launcher_icons
 
       - name: Camera permission and app name
         run: |
           M=android/app/src/main/AndroidManifest.xml
           grep -q 'android.permission.CAMERA' $M || \
             sed -i 's|<application|<uses-permission android:name="android.permission.CAMERA" />\n    <application|' $M
-          sed -i 's|android:label="[^"]*"|android:label="RC Attendance"|' $M
+          sed -i 's|android:label="[^"]*"|android:label="CoordiNet"|' $M
+          # Meeting reminders: survive reboots, and the receivers that show scheduled notifications.
+          grep -q 'RECEIVE_BOOT_COMPLETED' $M || \
+            sed -i 's|<application|<uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />\n    <application|' $M
+          grep -q 'ScheduledNotificationReceiver' $M || python3 - "$M" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          r = '''
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver" />
+                  <receiver android:exported="false" android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver">
+                      <intent-filter>
+                          <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                          <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                          <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                          <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+                      </intent-filter>
+                  </receiver>
+              </application>'''
+          s = s.replace('</application>', r, 1)
+          open(p, 'w').write(s)
+          PY
+          # Extra Android resources from this repo: notification icon, keep rules.
+          cp -r android_res/. android/app/src/main/res/
+          # Location (geotagged meeting photos).
+          for P in ACCESS_FINE_LOCATION ACCESS_COARSE_LOCATION; do
+            grep -q "android.permission.$P" $M || \
+              sed -i "s|<application|<uses-permission android:name=\"android.permission.$P\" />\n    <application|" $M
+          done
+          # Let the app open links (Google Maps, documents) on Android 11+.
+          grep -q 'android.intent.action.VIEW' $M || python3 - "$M" <<'PY'
+          import sys
+          p = sys.argv[1]
+          s = open(p).read()
+          q = '''<queries>
+                  <intent>
+                      <action android:name="android.intent.action.VIEW" />
+                      <data android:scheme="https" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.SENDTO" />
+                      <data android:scheme="mailto" />
+                  </intent>
+                  <intent>
+                      <action android:name="android.intent.action.DIAL" />
+                      <data android:scheme="tel" />
+                  </intent>'''
+          if '<queries>' in s:
+              s = s.replace('<queries>', q, 1)
+          else:
+              s = s.replace('</manifest>', q + '\n    </queries>\n</manifest>', 1)
+          open(p, 'w').write(s)
+          PY
+          cat $M
+
+      - name: Fingerprint unlock needs a FragmentActivity
+        run: |
+          F=$(find android/app/src/main -name 'MainActivity.kt' | head -1)
+          sed -i 's/import io.flutter.embedding.android.FlutterActivity/import io.flutter.embedding.android.FlutterFragmentActivity/; s/: FlutterActivity()/: FlutterFragmentActivity()/' "$F"
+          cat "$F"
 
       - name: Raise Android SDK versions if needed
         run: |
           G=android/app/build.gradle.kts
-          sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(36, flutter.compileSdkVersion)|' $G
-          sed -i 's|minSdk = flutter.minSdkVersion|minSdk = maxOf(23, flutter.minSdkVersion)|' $G
+          sed -i 's|compileSdk = flutter.compileSdkVersion|compileSdk = maxOf(37, flutter.compileSdkVersion)|' $G
+          sed -i 's|minSdk = flutter.minSdkVersion|minSdk = maxOf(24, flutter.minSdkVersion)|' $G
+          # Desugaring, needed by the reminders (flutter_local_notifications).
+          grep -q 'isCoreLibraryDesugaringEnabled' $G || \
+            sed -i 's|compileOptions {|compileOptions {\n        isCoreLibraryDesugaringEnabled = true|' $G
+          grep -q 'desugar_jdk_libs' $G || printf '\ndependencies {\n    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.4")\n}\n' >> $G
           cat $G
+          # Android lint crashes on the Firebase plugins with this toolchain
+          # (lintVitalAnalyzeRelease NoSuchMethodError). Skip it; it is only a check.
+          R=android/build.gradle.kts
+          grep -q 'lintVital' $R || cat >> $R <<'EOF'
+
+          subprojects {
+              tasks.matching { it.name.startsWith("lintVital") }.configureEach { enabled = false }
+          }
+          EOF
+
+      # Release signing for Google Play. Used only when the key secrets exist;
+      # otherwise the build is signed with a temporary debug key as before.
+      - name: Release signing key (if set up)
+        env:
+          KS: ${{ secrets.ANDROID_SIGNING_KEYSTORE }}
+          KS_PASS: ${{ secrets.ANDROID_SIGNING_PASSWORD }}
+        run: |
+          if [ -z "$KS" ] || [ -z "$KS_PASS" ]; then
+            echo "::notice::No signing key secrets: using the temporary debug key (not for Google Play)."
+            exit 0
+          fi
+          echo "$KS" | base64 -d > android/app/upload.jks
+          G=android/app/build.gradle.kts
+          python3 - "$G" <<'PY'
+          import sys
+          p = sys.argv[1]; s = open(p).read()
+          block = """    signingConfigs {
+                  create("release") {
+                      storeFile = file("upload.jks")
+                      storePassword = System.getenv("KS_PASS")
+                      keyAlias = "upload"
+                      keyPassword = System.getenv("KS_PASS")
+                  }
+              }
+
+              buildTypes {"""
+          if 'create("release")' not in s:
+              s = s.replace("    buildTypes {", block, 1)
+          s = s.replace('signingConfig = signingConfigs.getByName("debug")', 'signingConfig = signingConfigs.getByName("release")')
+          open(p, "w").write(s)
+          PY
+          echo "KS_PASS=$KS_PASS" >> "$GITHUB_ENV"
+          echo "SIGNED=1" >> "$GITHUB_ENV"
+          echo "Release signing key installed."
 
       - run: flutter pub get
       - run: flutter test
-      - run: flutter build apk --release
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
+      # App bundle for Google Play upload.
+      - run: flutter build appbundle --release --build-number=${{ github.run_number }} --dart-define=BUILD=${{ github.run_number }}
+
+      - name: Check the Firebase file is inside the APK
+        run: |
+          unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -i "firebase/" || true
+          if unzip -l build/app/outputs/flutter-apk/app-release.apk | grep -q "assets/firebase/google-services.json"; then
+            echo "OK: google-services.json is inside the APK (build ${{ github.run_number }})"
+          else
+            echo "::warning::google-services.json is NOT inside this APK"
+          fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RC-Attendance-APK
+          name: CoordiNet-APK-build-${{ github.run_number }}
           path: build/app/outputs/flutter-apk/app-release.apk
+
+      # One direct link for phones (no zip):
+      # https://github.com/<owner>/<repo>/releases/latest/download/CoordiNet.apk
+      # (KIT-SM-RC.apk and RC-Attendance.apk are kept too, so links shared earlier keep working)
+      - name: Publish APK as a GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          N=${{ github.run_number }}
+          cp build/app/outputs/flutter-apk/app-release.apk CoordiNet.apk
+          cp build/app/outputs/flutter-apk/app-release.apk KIT-SM-RC.apk
+          cp build/app/outputs/flutter-apk/app-release.apk RC-Attendance.apk
+          if [ "$SIGNED" = "1" ]; then AAB=CoordiNet.aab; else AAB=CoordiNet-unsigned-test.aab; fi
+          cp build/app/outputs/bundle/release/app-release.aab "$AAB"
+          gh release create "build-$N" CoordiNet.apk KIT-SM-RC.apk RC-Attendance.apk "$AAB" \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "CoordiNet build $N" \
+            --notes "Install on Android: open this page on the phone and tap CoordiNet.apk." \
+            --latest
+
+      # Web version for laptops: https://<owner>.github.io/<repo>/
+      - name: Build web app
+        run: |
+          flutter build web --release --base-href "/${{ github.event.repository.name }}/" --dart-define=BUILD=${{ github.run_number }}
+          # Privacy policy for the Play Store listing: https://<owner>.github.io/<repo>/privacy.html
+          cp privacy.html build/web/privacy.html
+          cp delete-account.html build/web/delete-account.html
+          # Install page with a clean link: https://<owner>.github.io/<repo>/install/
+          mkdir -p build/web/install && cp install/index.html build/web/install/index.html
+
+      - name: Publish web app (gh-pages branch)
+        uses: peaceiris/actions-gh-pages@v4
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: build/web
+          publish_branch: gh-pages
+          force_orphan: true
+          commit_message: "Web app build ${{ github.run_number }}"
