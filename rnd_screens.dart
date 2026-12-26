@@ -1327,7 +1327,8 @@ class _MyPapersScreenState extends State<MyPapersScreen> {
                   const Padding(
                     padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
                     child: Text('Papers, books and chapters are shown. Add patents by hand. '
-                        'Tick only your own work.'),
+                        'Tick only your own work. To search, the app sends your ORCID iD to orcid.org '
+                        '(and OpenAlex, if the admin has set it up).'),
                   ),
                 ],
               ]),
