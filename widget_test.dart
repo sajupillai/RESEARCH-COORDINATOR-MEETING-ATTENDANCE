@@ -313,6 +313,85 @@ void main() {
     expect(sameDoi('', ''), isFalse);
   });
 
+  test('papers are read from an ORCID page', () {
+    Map<String, Object?> work(String type, String title, List<List<String>> ids, {String? year}) => {
+          'type': type,
+          'title': {
+            'title': {'value': title}
+          },
+          'journal-title': {'value': 'Journal of Control'},
+          'publication-date': year == null
+              ? null
+              : {
+                  'year': {'value': year}
+                },
+          'external-ids': {
+            'external-id': [
+              for (final i in ids) {'external-id-type': i[0], 'external-id-value': i[1], 'external-id-relationship': i[2]}
+            ]
+          },
+        };
+    final list = parseOrcidWorks({
+      'group': [
+        {
+          'work-summary': [
+            work('journal-article', 'Paper one', [
+              ['issn', '1234-5678', 'part-of'],
+              ['doi', 'https://doi.org/10.1016/J.X.2024.1', 'self'],
+            ], year: '2024')
+          ]
+        },
+        {
+          'work-summary': [
+            work('book-chapter', 'A chapter', [
+              ['doi', '10.1007/978-1', 'part-of']
+            ])
+          ]
+        },
+        {
+          'work-summary': [work('data-set', 'Some data', [], year: '2023')]
+        },
+        {'work-summary': <Object>[]},
+      ]
+    });
+    expect(list.map((p) => p.title), ['Paper one', 'A chapter']);
+    expect(list.first.doi, '10.1016/J.X.2024.1');
+    expect(list.first.year, 2024);
+    expect(list.first.venue, 'Journal of Control');
+    expect(list.last.doi, ''); // the DOI of the whole book is not the chapter's
+    expect(list.last.year, isNull);
+    expect(parseOrcidWorks({}), isEmpty);
+  });
+
+  test('papers from OpenAlex are joined without repeats', () {
+    final oa = parseOpenAlexWorks({
+      'results': [
+        {'display_name': 'Paper one', 'type': 'article', 'doi': 'https://doi.org/10.1016/j.x.2024.1', 'publication_year': 2024},
+        {
+          'display_name': 'Conference talk',
+          'type': 'article',
+          'publication_year': 2025,
+          'primary_location': {
+            'source': {'display_name': 'ICC', 'type': 'conference'}
+          },
+        },
+        {'display_name': 'A dataset', 'type': 'dataset'},
+      ]
+    });
+    expect(oa.length, 2);
+    expect(oa.last.type, 'Conference paper');
+    final all = mergeFound(const [FoundPaper(title: 'Paper one', doi: '10.1016/J.X.2024.1', year: 2024)], oa);
+    expect(all.map((p) => p.title), ['Conference talk', 'Paper one']); // newest first
+    expect(all.last.onOrcid, isTrue);
+    expect(all.first.onOrcid, isFalse);
+  });
+
+  test('a recorded paper is recognised by DOI, or by title when there is no DOI', () {
+    expect(samePaper(doiA: '', titleA: 'Modelling of a DC-Motor.', doiB: '10.1016/x1', titleB: 'Modelling of a <i>DC</i> motor'), isTrue);
+    expect(samePaper(doiA: '10.1016/x1', titleA: 'Editorial', doiB: '10.1016/x2', titleB: 'Editorial'), isFalse);
+    expect(samePaper(doiA: '', titleA: '', doiB: '', titleB: ''), isFalse);
+  });
+
   test('NAAC tables count by year', () {
     final projects = [
       Project(ownerUid: 'u', ownerName: 'A', title: 'P1', status: 'Sanctioned', amountLakh: 10, start: DateTime(2025, 7, 1), end: DateTime(2027, 7, 1)),

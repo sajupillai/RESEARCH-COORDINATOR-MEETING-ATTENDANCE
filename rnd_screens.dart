@@ -11,11 +11,13 @@ import 'package:url_launcher/url_launcher.dart';
 import '../csv_utils.dart';
 import '../db.dart';
 import '../doi.dart';
+import '../research_profile.dart';
 import '../rnd.dart';
 import '../session.dart';
 import 'account_screen.dart';
 import 'notifications_screen.dart';
 import 'page_banner.dart';
+import 'research_profile_screen.dart';
 
 final _d = DateFormat('MMM yyyy');
 final _lakh = NumberFormat('#,##0.##');
@@ -715,6 +717,14 @@ class _PublicationsTabState extends State<PublicationsTab> {
                         ],
                       ),
                       Padding(
+                        padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                        child: OutlinedButton.icon(
+                          onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MyPapersScreen())),
+                          icon: const Icon(Icons.library_add),
+                          label: const Text('Get my papers from ORCID'),
+                        ),
+                      ),
+                      Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: TextField(
                           decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search title, author, journal'),
@@ -1103,5 +1113,225 @@ Future<void> addPublication(BuildContext context) async {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Publication saved.')));
   } catch (e) {
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Could not save: $e')));
+  }
+}
+
+// ---------------------------------------------------------------- Get my papers
+
+/// Finds the signed-in person's papers from their ORCID iD, shows which ones
+/// are not in CoordiNet yet, and adds the ticked ones together.
+class MyPapersScreen extends StatefulWidget {
+  const MyPapersScreen({super.key});
+
+  @override
+  State<MyPapersScreen> createState() => _MyPapersScreenState();
+}
+
+class _MyPapersScreenState extends State<MyPapersScreen> {
+  ResearchProfile? _profile;
+  String _orcid = '';
+  List<FoundPaper> _new = const [];
+  final _ticked = <FoundPaper>{};
+  int _already = 0;
+  String _note = '';
+  String? _error;
+  bool _loading = true;
+  String _adding = ''; // "Adding 2 of 5"; empty when nothing is being saved
+
+  @override
+  void initState() {
+    super.initState();
+    _search();
+  }
+
+  Future<void> _search() async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final profile = await ResearchDb.instance.load(Session.instance.current!.uid);
+      final orcid = normalizeOrcid(profile?.orcid ?? '') ?? '';
+      var found = const <FoundPaper>[];
+      var note = '';
+      var mine = const <Publication>[];
+      if (orcid.isNotEmpty) {
+        (found, note) = await findPapers(orcid, openAlexKey: await ResearchDb.instance.openAlexKey());
+        mine = await RndDb.instance.myPubs();
+      }
+      final fresh = [
+        for (final p in found)
+          if (!mine.any((m) => samePaper(doiA: m.link, titleA: m.title, doiB: p.doi, titleB: p.title))) p
+      ];
+      if (!mounted) return;
+      setState(() {
+        _profile = profile;
+        _orcid = orcid;
+        _note = note;
+        _new = fresh;
+        _already = found.length - fresh.length;
+        _ticked
+          ..clear()
+          ..addAll(fresh.where((p) => p.onOrcid && _canAdd(p)));
+      });
+    } catch (e) {
+      if (mounted) setState(() => _error = '$e');
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  /// Without a DOI and a year there is not enough to record.
+  bool _canAdd(FoundPaper p) => p.doi.isNotEmpty || p.year != null;
+
+  Future<void> _openProfile() async {
+    await Navigator.push(context, MaterialPageRoute(builder: (_) => ResearchProfileEditor(existing: _profile)));
+    if (mounted) _search();
+  }
+
+  Future<void> _add() async {
+    final messenger = ScaffoldMessenger.of(context);
+    final me = Session.instance.current!;
+    final list = [for (final p in _new) if (_ticked.contains(p)) p];
+    setState(() => _adding = 'Adding 1 of ${list.length}');
+    final dept = await AppDb.instance.myDepartment();
+    var added = 0, noAuthors = 0;
+    String? problem;
+    for (var i = 0; i < list.length; i++) {
+      final p = list[i];
+      if (mounted) setState(() => _adding = 'Adding ${i + 1} of ${list.length}');
+      try {
+        // The DOI gives the authors, volume and pages. Without it, what was found is used.
+        DoiInfo? d;
+        if (p.doi.isNotEmpty) {
+          try {
+            d = await lookupDoi(p.doi);
+          } catch (_) {}
+        }
+        final year = d?.year ?? p.year;
+        if (year == null) throw 'the year is not given; add it by hand';
+        await RndDb.instance
+            .savePub(Publication(
+              ownerUid: me.uid,
+              ownerName: me.name,
+              ownerCode: me.facultyCode,
+              department: dept,
+              type: d?.type ?? p.type,
+              title: d != null && d.title.isNotEmpty ? d.title : p.title,
+              authors: d?.authors ?? '',
+              authorDetails: d?.authorList ?? const [],
+              venue: d != null && d.venue.isNotEmpty ? d.venue : p.venue,
+              year: year,
+              number: d?.number ?? '',
+              link: p.doi.isEmpty ? '' : 'https://doi.org/${p.doi}',
+            ))
+            .timeout(const Duration(seconds: 15), onTimeout: () {}); // offline: sent when the connection returns
+        added++;
+        if ((d?.authors ?? '').isEmpty) noAuthors++;
+        if (mounted) {
+          setState(() {
+            _new = [for (final x in _new) if (!identical(x, p)) x];
+            _ticked.remove(p);
+            _already++;
+          });
+        }
+      } catch (e) {
+        problem ??= '“${p.title}”: $e';
+      }
+    }
+    if (mounted) setState(() => _adding = '');
+    messenger.showSnackBar(SnackBar(
+      duration: const Duration(seconds: 6),
+      content: Text([
+        problem == null ? '$added added.' : '$added added, ${list.length - added} not added. $problem',
+        if (noAuthors > 0) '$noAuthors without authors: please type them.',
+        if (added > 0) 'Open each one to fill in the indexing and impact factor and upload the front page.',
+      ].join(' ')),
+    ));
+  }
+
+  Widget _paperTile(FoundPaper p) => CheckboxListTile(
+        controlAffinity: ListTileControlAffinity.leading,
+        value: _ticked.contains(p),
+        onChanged: _adding.isNotEmpty || !_canAdd(p)
+            ? null
+            : (v) => setState(() => v == true ? _ticked.add(p) : _ticked.remove(p)),
+        title: Text(p.title),
+        subtitle: Text([
+          [p.type, if (p.year != null) '${p.year}', if (p.venue.isNotEmpty) p.venue].join(' • '),
+          if (!p.onOrcid) 'Not on your ORCID page. Tick it only if it is yours.',
+          if (p.doi.isEmpty) _canAdd(p) ? 'No DOI: you will need to type the authors.' : 'No DOI or year: add it by hand.',
+        ].join('\n')),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    final busy = _adding.isNotEmpty;
+    return PopScope(
+      canPop: !busy, // finish saving first
+      child: Scaffold(
+        appBar: colouredAppBar(refresh: false, title: 'Get my papers', colors: PageColors.publications),
+        bottomNavigationBar: _new.isEmpty || _loading
+            ? null
+            : SafeArea(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                  child: FilledButton(
+                    onPressed: busy || _ticked.isEmpty ? null : _add,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Text(busy ? _adding : 'Add ${_ticked.length} ${_ticked.length == 1 ? 'paper' : 'papers'}'),
+                    ),
+                  ),
+                ),
+              ),
+        body: _loading
+            ? const Center(child: CircularProgressIndicator())
+            : ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+                if (_error != null)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(children: [
+                      Text(_error!, textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _search, child: const Text('Try again')),
+                      TextButton(onPressed: _openProfile, child: const Text('Open my research profile')),
+                    ]),
+                  )
+                else if (_orcid.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(24),
+                    child: Column(children: [
+                      const Text('Add your ORCID iD to your research profile first. CoordiNet uses it to find your papers.',
+                          textAlign: TextAlign.center),
+                      const SizedBox(height: 12),
+                      FilledButton(onPressed: _openProfile, child: const Text('Open my research profile')),
+                    ]),
+                  )
+                else ...[
+                  ListTile(
+                    title: const Text('Your ORCID'),
+                    subtitle: Text(_orcid),
+                    trailing: TextButton(onPressed: busy ? null : _search, child: const Text('Search again')),
+                  ),
+                  Card(
+                    margin: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+                    child: ListTile(
+                      title: Text(_new.isEmpty ? 'No new papers' : '${_new.length} new'),
+                      subtitle: Text(_new.isEmpty && _already == 0
+                          ? 'Nothing was found. Add your papers to your ORCID page and make them public, then search again.'
+                          : '$_already already in CoordiNet${_note.isEmpty ? '' : '\n$_note'}'),
+                    ),
+                  ),
+                  for (final p in _new) _paperTile(p),
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: Text('Papers, books and chapters are shown. Add patents by hand. '
+                        'Tick only your own work.'),
+                  ),
+                ],
+              ]),
+      ),
+    );
   }
 }

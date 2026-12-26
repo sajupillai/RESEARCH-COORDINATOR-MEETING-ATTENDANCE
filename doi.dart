@@ -184,3 +184,165 @@ Future<DoiInfo> lookupDoi(String input) async {
   if (msg is! Map) throw 'No record found for this DOI.';
   return parseCrossref(doi, Map<String, dynamic>.from(msg));
 }
+
+// ---------------- Finding a person's papers from their ORCID iD ----------------
+
+/// A paper found on the person's ORCID page, or in OpenAlex under their ORCID.
+class FoundPaper {
+  final String title, venue, type, doi; // type: one of kPubTypes; doi may be empty
+  final int? year;
+
+  /// On the person's own ORCID page. If not, OpenAlex matched it by name, so
+  /// it may belong to someone else.
+  final bool onOrcid;
+
+  const FoundPaper({
+    required this.title,
+    this.venue = '',
+    this.type = 'Journal paper',
+    this.doi = '',
+    this.year,
+    this.onOrcid = true,
+  });
+}
+
+/// A title without capitals, spaces and punctuation, to compare two titles.
+String titleKey(String title) =>
+    title.replaceAll(RegExp(r'<[^>]+>'), '').toLowerCase().replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), '');
+
+/// Same DOI, or (when one of them has no DOI) the same title.
+bool samePaper({required String doiA, required String titleA, required String doiB, required String titleB}) {
+  if (normalizeDoi(doiA) != null && normalizeDoi(doiB) != null) return sameDoi(doiA, doiB);
+  final k = titleKey(titleA);
+  return k.isNotEmpty && k == titleKey(titleB);
+}
+
+/// Reads https://pub.orcid.org/v3.0/{iD}/works. Papers, books and chapters are
+/// kept; datasets, talks, theses, patents and the like are left out.
+List<FoundPaper> parseOrcidWorks(Map<String, dynamic> body) {
+  Object? at(Object? v, List<String> path) {
+    for (final k in path) {
+      v = v is Map ? v[k] : null;
+    }
+    return v;
+  }
+
+  final out = <FoundPaper>[];
+  for (final g in (body['group'] as List? ?? const [])) {
+    final works = [for (final w in ((g as Map)['work-summary'] as List? ?? const [])) if (w is Map) w];
+    if (works.isEmpty) continue;
+    final w = works.first; // the version the person prefers
+    final type = switch ('${w['type'] ?? ''}'.toLowerCase().replaceAll('_', '-')) {
+      'journal-article' => 'Journal paper',
+      'conference-paper' => 'Conference paper',
+      'book-chapter' => 'Book chapter',
+      'book' || 'edited-book' => 'Book',
+      _ => '',
+    };
+    final title = '${at(w, ['title', 'title', 'value']) ?? ''}'.trim();
+    if (type.isEmpty || title.isEmpty) continue;
+    var doi = '';
+    for (final x in works) {
+      for (final e in (at(x, ['external-ids', 'external-id']) as List? ?? const [])) {
+        if (doi.isNotEmpty || e is! Map) continue;
+        // 'part-of' is the DOI of the whole book or proceedings.
+        if ('${e['external-id-type']}'.toLowerCase() != 'doi' || '${e['external-id-relationship']}'.toLowerCase() == 'part-of') continue;
+        doi = normalizeDoi('${e['external-id-value'] ?? ''}') ?? '';
+      }
+    }
+    out.add(FoundPaper(
+      title: title,
+      venue: '${at(w, ['journal-title', 'value']) ?? ''}'.trim(),
+      type: type,
+      doi: doi,
+      year: int.tryParse('${at(w, ['publication-date', 'year', 'value']) ?? ''}'),
+    ));
+  }
+  return out;
+}
+
+/// Reads one page of OpenAlex works.
+List<FoundPaper> parseOpenAlexWorks(Map<String, dynamic> body) {
+  final out = <FoundPaper>[];
+  for (final w in (body['results'] as List? ?? const [])) {
+    if (w is! Map) continue;
+    final title = '${w['display_name'] ?? w['title'] ?? ''}'.trim();
+    final place = w['primary_location'];
+    final source = place is Map && place['source'] is Map ? place['source'] as Map : const {};
+    final type = switch ('${w['type'] ?? ''}') {
+      'article' || 'review' => source['type'] == 'conference' ? 'Conference paper' : 'Journal paper',
+      'book-chapter' => 'Book chapter',
+      'book' => 'Book',
+      _ => '',
+    };
+    if (type.isEmpty || title.isEmpty) continue;
+    out.add(FoundPaper(
+      title: title,
+      venue: '${source['display_name'] ?? ''}'.trim(),
+      type: type,
+      doi: normalizeDoi('${w['doi'] ?? ''}') ?? '',
+      year: (w['publication_year'] as num?)?.toInt(),
+      onOrcid: false,
+    ));
+  }
+  return out;
+}
+
+/// One list without repeats, newest first. What is on the ORCID page wins.
+List<FoundPaper> mergeFound(List<FoundPaper> orcid, List<FoundPaper> openAlex) {
+  final out = <FoundPaper>[];
+  for (final p in [...orcid, ...openAlex]) {
+    if (!out.any((x) => samePaper(doiA: x.doi, titleA: x.title, doiB: p.doi, titleB: p.title))) out.add(p);
+  }
+  return out..sort((a, b) => (b.year ?? 0).compareTo(a.year ?? 0));
+}
+
+Future<Map<String, dynamic>> _getJson(Uri uri, String service) async {
+  final http.Response res;
+  try {
+    res = await http.get(uri, headers: {'Accept': 'application/json'}).timeout(const Duration(seconds: 20));
+  } catch (_) {
+    throw 'Could not reach $service. Check the internet and try again.';
+  }
+  if (res.statusCode == 404) throw '$service has no record for this ORCID iD. Check the number in your research profile.';
+  if (res.statusCode != 200) throw '$service did not answer (error ${res.statusCode}). Try again later.';
+  final body = jsonDecode(utf8.decode(res.bodyBytes));
+  return body is Map ? Map<String, dynamic>.from(body) : const {};
+}
+
+/// The person's papers from ORCID (free, no key) and, when the admin has set an
+/// OpenAlex key, from OpenAlex too. The note says if one of them did not answer.
+Future<(List<FoundPaper> papers, String note)> findPapers(String orcid, {String openAlexKey = ''}) async {
+  var mine = const <FoundPaper>[];
+  final more = <FoundPaper>[];
+  String? problem;
+  var note = '';
+  try {
+    mine = parseOrcidWorks(await _getJson(Uri.https('pub.orcid.org', '/v3.0/$orcid/works'), 'ORCID'));
+  } catch (e) {
+    problem = '$e';
+  }
+  if (openAlexKey.isNotEmpty) {
+    try {
+      for (var page = 1; page <= 5; page++) {
+        final body = await _getJson(
+            Uri.https('api.openalex.org', '/works', {
+              'filter': 'author.orcid:$orcid',
+              'per_page': '100',
+              'page': '$page',
+              'api_key': openAlexKey,
+            }),
+            'OpenAlex');
+        more.addAll(parseOpenAlexWorks(body));
+        if ((body['results'] as List? ?? const []).length < 100) break;
+      }
+    } catch (_) {
+      note = 'OpenAlex did not answer, so only your ORCID page was read.';
+    }
+  }
+  if (problem != null) {
+    if (more.isEmpty) throw problem;
+    note = 'Your ORCID page could not be read, so these come from OpenAlex only.';
+  }
+  return (mergeFound(mine, more), note);
+}

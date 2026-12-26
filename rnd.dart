@@ -281,6 +281,13 @@ class RndDb {
     return null;
   }
 
+  /// The signed-in person's own publications (for any role).
+  Future<List<Publication>> myPubs() async {
+    final uid = AppDb.instance.viewer?.uid ?? '-';
+    final s = await _pubs.where('ownerUid', isEqualTo: uid).get();
+    return [for (final d in s.docs) Publication.fromMap(d.id, d.data())];
+  }
+
   Future<void> savePub(Publication p) async {
     final now = DateTime.now().millisecondsSinceEpoch;
     if (p.id == null) {
