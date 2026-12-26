@@ -271,6 +271,48 @@ void main() {
     expect(parseCrossref('10.1/y', {'type': 'proceedings-article'}).type, 'Conference paper');
   });
 
+  test('CrossRef gives the college and ORCID of each author', () {
+    final d = parseCrossref('10.1234/x', {
+      'author': [
+        {
+          'given': 'S.',
+          'family': 'Saju',
+          'ORCID': 'http://orcid.org/0000-0002-1825-0097',
+          'affiliation': [
+            {'name': 'Dept of Biomedical Engineering, KIT'}
+          ],
+        },
+        {'given': 'B', 'family': 'Devi', 'affiliation': <Object>[]},
+        {'name': 'Sensor Study Group'},
+      ],
+    });
+    expect(d.authors, 'S. Saju, B Devi, Sensor Study Group');
+    expect(d.authorList.first.affiliation, 'Dept of Biomedical Engineering, KIT');
+    expect(d.authorList.first.orcid, '0000-0002-1825-0097');
+    expect(d.authorList[1].affiliation, '');
+
+    final p = Publication(ownerUid: 'u', ownerName: 'A', title: 'T', year: 2026, authorDetails: d.authorList);
+    final back = Publication.fromMap('1', Map<String, dynamic>.from(p.toMap()));
+    expect(back.authorDetails.first.orcid, '0000-0002-1825-0097');
+    expect(Publication.fromMap('2', {'title': 'Old record'}).authorDetails, isEmpty);
+  });
+
+  test('author names are matched with faculty names', () {
+    expect(maybeSamePerson('Saju S', 'Dr. S. Saju'), isTrue);
+    expect(maybeSamePerson('Saju', 'S. Saju'), isTrue);
+    expect(maybeSamePerson('Anita Kumar', 'A. Kumar'), isTrue);
+    expect(maybeSamePerson('A Kumar', 'B Kumar'), isFalse);
+    expect(maybeSamePerson('Anita Kumar', 'Arun Kumar'), isFalse);
+    expect(maybeSamePerson('Kumar', 'Arun Kumar'), isFalse);
+    expect(maybeSamePerson('S', 'S'), isFalse);
+  });
+
+  test('the same DOI is found in different forms', () {
+    expect(sameDoi('https://doi.org/10.1016/J.X.2024.1', '10.1016/j.x.2024.1'), isTrue);
+    expect(sameDoi('10.1016/j.x.2024.1', '10.1016/j.x.2024.2'), isFalse);
+    expect(sameDoi('', ''), isFalse);
+  });
+
   test('NAAC tables count by year', () {
     final projects = [
       Project(ownerUid: 'u', ownerName: 'A', title: 'P1', status: 'Sanctioned', amountLakh: 10, start: DateTime(2025, 7, 1), end: DateTime(2027, 7, 1)),

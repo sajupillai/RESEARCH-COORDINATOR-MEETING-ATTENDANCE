@@ -4,6 +4,7 @@
 //   projects/{id}  ownerUid, ownerName, ownerCode, department, title, agency, scheme,
 //                  amountLakh, status, role, startMs, endMs, notes, createdMs, updatedMs
 //   pubs/{id}      ownerUid, ownerName, ownerCode, department, type, title, authors,
+//                  authorDetails: [{name, affiliation, orcid}] (from the DOI),
 //                  venue, year, indexing, impactFactor, link, number, createdMs, updatedMs
 //   (both carry attachments: [{id, name, mime, size, kind}])
 //   rndfiles/{id}            ownerUid, department, name, mime, size, parts
@@ -22,6 +23,7 @@ import 'package:flutter/foundation.dart' show compute;
 import 'package:image/image.dart' as img;
 
 import 'db.dart';
+import 'doi.dart';
 
 const kProjectStatus = ['Submitted', 'Sanctioned', 'Ongoing', 'Completed', 'Not sanctioned'];
 const kProjectRoles = ['PI', 'Co-PI', 'Team member'];
@@ -153,6 +155,7 @@ class Publication {
   final String type, title, authors, venue, indexing, link, number;
   final int year;
   final double? impactFactor; // journal impact factor
+  final List<DoiAuthor> authorDetails; // college and ORCID of each author, from the DOI
   final List<Attachment> attachments;
 
   const Publication({
@@ -170,6 +173,7 @@ class Publication {
     this.number = '',
     required this.year,
     this.impactFactor,
+    this.authorDetails = const [],
     this.attachments = const [],
   });
 
@@ -189,6 +193,7 @@ class Publication {
         'number': number,
         'year': year,
         'impactFactor': impactFactor,
+        'authorDetails': [for (final a in authorDetails) a.toMap()],
         'attachments': [for (final a in attachments) a.toMap()],
       };
 
@@ -207,6 +212,9 @@ class Publication {
         number: (m['number'] as String?) ?? '',
         year: (m['year'] as num?)?.toInt() ?? DateTime.now().year,
         impactFactor: (m['impactFactor'] as num?)?.toDouble(),
+        authorDetails: [
+          for (final a in (m['authorDetails'] as List? ?? const [])) DoiAuthor.fromMap(Map<String, dynamic>.from(a as Map)),
+        ],
         attachments: _attachmentsFrom(m['attachments']),
       );
 }
@@ -258,6 +266,19 @@ class RndDb {
       await deleteFile(a.id).catchError((Object _) {});
     }
     await _projects.doc(p.id).delete();
+  }
+
+  /// A record of the same paper, among the records this user may see
+  /// (faculty: their own; HOD: the department; others: everyone).
+  Future<Publication?> findByDoi(String doi, {String? exceptId}) async {
+    if (normalizeDoi(doi) == null) return null;
+    final s = await (await _scoped(_pubs)).get();
+    for (final d in s.docs) {
+      if (d.id == exceptId) continue;
+      final p = Publication.fromMap(d.id, d.data());
+      if (sameDoi(p.link, doi)) return p;
+    }
+    return null;
   }
 
   Future<void> savePub(Publication p) async {

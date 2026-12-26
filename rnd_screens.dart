@@ -641,11 +641,16 @@ class _PublicationsTabState extends State<PublicationsTab> {
   }
 
   void _export(List<Publication> list) => shareCsv('Publications_${DateFormat('yyyyMMdd').format(DateTime.now())}.csv', [
-        ['Faculty', 'Code', 'Department', 'Type', 'Title', 'Authors', 'Journal / conference / patent office', 'Year', 'Indexing', 'Impact factor', 'Number', 'Link', 'Front page / proof attached'],
+        ['Faculty', 'Code', 'Department', 'Type', 'Title', 'Authors', 'Journal / conference / patent office', 'Year', 'Indexing', 'Impact factor', 'Number', 'Link', 'Front page / proof attached', 'Author college and ORCID'],
         for (final p in list)
           [
             p.ownerName, p.ownerCode, p.department, p.type, p.title, p.authors, p.venue, p.year, p.indexing,
             p.impactFactor ?? '', p.number, p.link, p.attachments.isEmpty ? 'No' : 'Yes',
+            [
+              for (final a in p.authorDetails)
+                if (a.affiliation.isNotEmpty || a.orcid.isNotEmpty)
+                  '${a.name}: ${[a.affiliation, if (a.orcid.isNotEmpty) 'ORCID ${a.orcid}'].where((x) => x.isNotEmpty).join(', ')}',
+            ].join(' | '),
           ],
       ]);
 
@@ -788,6 +793,9 @@ class _PubFormState extends State<_PubForm> {
   late final _files = _FileDraft(widget.existing?.attachments ?? const []);
   late final _doi = TextEditingController(text: normalizeDoi(widget.existing?.link ?? '') ?? '');
   bool _looking = false;
+  late List<DoiAuthor> _details = widget.existing?.authorDetails ?? const [];
+  List<Faculty> _faculty = const []; // to point out our own faculty among the authors
+  Publication? _duplicate; // the same DOI, already recorded
   String? _dept;
 
   Future<String> _department() async => _dept ??= widget.existing?.department ?? await _myDept();
@@ -800,14 +808,76 @@ class _PubFormState extends State<_PubForm> {
 
   bool get _patent => _type.startsWith('Patent');
 
+  @override
+  void initState() {
+    super.initState();
+    if (_details.isNotEmpty) _loadFaculty();
+  }
+
+  /// Only hosts may read the faculty list; everyone else is matched with themselves.
+  Future<void> _loadFaculty() async {
+    final me = Session.instance.current;
+    if (me == null || !me.canHost || _faculty.isNotEmpty) return;
+    try {
+      final list = await AppDb.instance.allFaculty();
+      if (mounted) setState(() => _faculty = list);
+    } catch (_) {
+      // The form works without the list.
+    }
+  }
+
+  Future<Publication?> _findDuplicate(String doi) async {
+    try {
+      return await RndDb.instance.findByDoi(doi, exceptId: widget.existing?.id).timeout(const Duration(seconds: 6));
+    } catch (_) {
+      return null; // No internet: never stop someone from saving.
+    }
+  }
+
+  /// "Possibly you" / "Possibly S. Saju (KIT123)", or empty for outside authors.
+  String _facultyMatch(DoiAuthor a) {
+    final me = Session.instance.current;
+    if (me != null && maybeSamePerson(a.name, me.name)) return 'Possibly you';
+    final found = [for (final f in _faculty) if (maybeSamePerson(a.name, f.name)) f];
+    if (found.isEmpty) return '';
+    if (found.length > 1) return 'Possibly one of ${found.length} faculty';
+    return 'Possibly ${found.first.name} (${found.first.code})';
+  }
+
+  Widget _authorCard() => Card(
+        margin: const EdgeInsets.only(top: 8),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 10, 12, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('Author details from the DOI', style: Theme.of(context).textTheme.titleSmall),
+            for (var i = 0; i < _details.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(top: 8),
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('${i + 1}. ${_details[i].name}', style: const TextStyle(fontWeight: FontWeight.w600)),
+                  Text(_details[i].affiliation.isEmpty ? 'College not given by the publisher' : _details[i].affiliation),
+                  if (_details[i].orcid.isNotEmpty) Text('ORCID ${_details[i].orcid}'),
+                  if (_facultyMatch(_details[i]).isNotEmpty)
+                    Text(_facultyMatch(_details[i]),
+                        style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w600)),
+                ]),
+              ),
+          ]),
+        ),
+      );
+
   /// Fills the form from the DOI (CrossRef). Fields already typed are replaced.
   Future<void> _fillFromDoi() async {
     FocusScope.of(context).unfocus();
     setState(() => _looking = true);
     try {
       final d = await lookupDoi(_doi.text);
+      final duplicate = await _findDuplicate(d.doi);
       if (!mounted) return;
+      _loadFaculty();
       setState(() {
+        _duplicate = duplicate;
+        _details = d.authorList;
         _type = d.type;
         if (d.title.isNotEmpty) _title.text = d.title;
         if (d.authors.isNotEmpty) _authors.text = d.authors;
@@ -832,7 +902,24 @@ class _PubFormState extends State<_PubForm> {
     final e = widget.existing;
     final me = Session.instance.current!;
     final dept = await _department();
+    final link = _link.text;
+    // Only when the paper is new or its DOI was changed.
+    final duplicate = _patent || (e != null && sameDoi(e.link, link)) ? null : await _findDuplicate(link);
     if (!mounted) return;
+    if (duplicate != null) {
+      final ok = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('This paper is already recorded'),
+          content: Text('“${duplicate.title}” was added by ${duplicate.ownerName}. Saving it again may count it twice in NAAC / NBA reports.'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Go back')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Save anyway')),
+          ],
+        ),
+      );
+      if (ok != true || !mounted) return;
+    }
     _files.commit();
     Navigator.pop(
       context,
@@ -851,6 +938,8 @@ class _PubFormState extends State<_PubForm> {
         number: _number.text.trim(),
         year: int.parse(_year.text.trim()),
         impactFactor: _type == 'Journal paper' ? double.tryParse(_if.text.trim()) : null,
+        // Authors removed from the list by hand are not kept here either.
+        authorDetails: _patent ? const [] : [for (final a in _details) if (_authors.text.contains(a.name)) a],
         attachments: _files.files,
       ),
     );
@@ -915,6 +1004,16 @@ class _PubFormState extends State<_PubForm> {
                 ]),
               ),
             ),
+          if (!_patent && _duplicate != null)
+            Card(
+              margin: const EdgeInsets.only(bottom: 8),
+              color: Theme.of(context).colorScheme.errorContainer,
+              child: ListTile(
+                leading: const Icon(Icons.content_copy),
+                title: const Text('This paper is already recorded'),
+                subtitle: Text('Added by ${_duplicate!.ownerName}, ${_duplicate!.year}'),
+              ),
+            ),
           DropdownButtonFormField<String>(
             key: ValueKey('type-$_type'),
             initialValue: _type,
@@ -934,6 +1033,7 @@ class _PubFormState extends State<_PubForm> {
             controller: _authors,
             decoration: InputDecoration(labelText: _patent ? 'Inventors' : 'Authors (in order)'),
           ),
+          if (!_patent && _details.isNotEmpty) _authorCard(),
           TextFormField(
             controller: _venue,
             decoration: InputDecoration(
