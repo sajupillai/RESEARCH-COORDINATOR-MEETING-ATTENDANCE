@@ -147,6 +147,16 @@ class _ResearchProfilesScreenState extends State<ResearchProfilesScreen> {
                     ]
                   : [],
             ),
+            if (seesOthers)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 4),
+                child: FilledButton.icon(
+                  onPressed: () =>
+                      Navigator.push(context, MaterialPageRoute(builder: (_) => const ResearchDashboardScreen())),
+                  icon: const Icon(Icons.bar_chart),
+                  label: const Text('Open the interactive dashboard'),
+                ),
+              ),
             _MyProfileCard(profile: mine),
             if (seesOthers) ...[
               Padding(
@@ -576,4 +586,292 @@ class _ResearchProfileEditorState extends State<ResearchProfileEditor> {
       ]),
     );
   }
+}
+
+// ---------------------------------------------------------------- Dashboard
+
+/// Interactive research dashboard for admin, management, the principal
+/// (everyone) and HODs (their department). Tap a box, a department, an h-index
+/// column or a name.
+class ResearchDashboardScreen extends StatefulWidget {
+  const ResearchDashboardScreen({super.key});
+
+  @override
+  State<ResearchDashboardScreen> createState() => _ResearchDashboardScreenState();
+}
+
+class _ResearchDashboardScreenState extends State<ResearchDashboardScreen> {
+  static const _blue = Color(0xFF0277BD);
+  late final Stream<List<ResearchProfile>> _all = ResearchDb.instance.allStream();
+  final _number = NumberFormat.decimalPattern('en_IN');
+
+  ProfileSource _source = ProfileSource.best;
+  bool _byH = false; // false: citations, true: h-index
+  bool _staleOnly = false;
+  String? _dept;
+  int? _band;
+  String? _open; // uid of the opened person
+
+  void _set(VoidCallback change) => setState(() {
+        change();
+        _open = null;
+      });
+
+  void _showAll() => _set(() {
+        _staleOnly = false;
+        _dept = null;
+        _band = null;
+      });
+
+  String _deptOf(ResearchProfile p) => p.department.trim().isEmpty ? 'No department' : p.department.trim();
+
+  Color _barColour(bool strong) => strong ? _blue : _blue.withValues(alpha: 0.35);
+
+  Widget _box(String value, String label, {required bool on, required VoidCallback onTap}) {
+    final scheme = Theme.of(context).colorScheme;
+    final ink = on ? Colors.white : scheme.onSurface;
+    return Expanded(
+      child: Semantics(
+        button: true,
+        selected: on,
+        child: Card(
+          margin: const EdgeInsets.all(5),
+          color: on ? _blue : null,
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(value, style: TextStyle(fontSize: 24, fontWeight: FontWeight.w700, color: ink)),
+                Text(label, style: TextStyle(fontSize: 13, color: ink)),
+              ]),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _section(String title, String help, List<Widget> children) => Card(
+        margin: const EdgeInsets.fromLTRB(5, 6, 5, 6),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            Text(help, style: const TextStyle(fontSize: 13)),
+            const SizedBox(height: 6),
+            ...children,
+          ]),
+        ),
+      );
+
+  Widget _deptBar(String name, double value, double max) => Semantics(
+        button: true,
+        selected: _dept == name,
+        child: InkWell(
+          onTap: () => _set(() => _dept = _dept == name ? null : name),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Row(children: [
+                Expanded(child: Text(name)),
+                const SizedBox(width: 8),
+                Text(_byH ? (value == 0 ? 'None' : value.toStringAsFixed(1)) : _number.format(value.round()),
+                    style: const TextStyle(fontWeight: FontWeight.w700)),
+              ]),
+              const SizedBox(height: 5),
+              FractionallySizedBox(
+                widthFactor: max <= 0 ? 0.0 : (value / max).clamp(0.0, 1.0).toDouble(),
+                child: Container(
+                  height: 12,
+                  decoration: BoxDecoration(
+                    color: _barColour(_dept == null || _dept == name),
+                    borderRadius: const BorderRadius.horizontal(right: Radius.circular(4)),
+                  ),
+                ),
+              ),
+            ]),
+          ),
+        ),
+      );
+
+  Widget _column(int band, int count, int max) => Expanded(
+        child: Semantics(
+          button: true,
+          selected: _band == band,
+          child: InkWell(
+            onTap: () => _set(() => _band = _band == band ? null : band),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(children: [
+                Text('$count', style: const TextStyle(fontWeight: FontWeight.w700)),
+                const SizedBox(height: 4),
+                Container(
+                  width: 34,
+                  height: max == 0 ? 0.0 : 84.0 * count / max,
+                  decoration: BoxDecoration(
+                    color: _barColour(_band == null || _band == band),
+                    borderRadius: const BorderRadius.vertical(top: Radius.circular(4)),
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1),
+                const SizedBox(height: 6),
+                Text(kHBands[band]),
+              ]),
+            ),
+          ),
+        ),
+      );
+
+  Widget _person(int rank, ResearchProfile p) {
+    final value = _byH ? p.hFrom(_source) : p.citationsFrom(_source);
+    final opened = _open == p.ownerUid;
+    final updated = p.updated == null ? 'never updated' : 'updated ${DateFormat('MMM yyyy').format(p.updated!)}';
+    String show(int? n) => n == null ? 'Not given' : _number.format(n);
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      const Divider(height: 1),
+      ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: Text('$rank'),
+        minLeadingWidth: 24,
+        title: Text(p.ownerName, style: const TextStyle(fontWeight: FontWeight.w700)),
+        subtitle: Text('${_deptOf(p)}, $updated${p.isStale(DateTime.now()) ? ' (needs update)' : ''}'),
+        trailing: Text(show(value), style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        onTap: () => setState(() => _open = opened ? null : p.ownerUid),
+      ),
+      if (opened) ...[
+        Table(
+          columnWidths: const {0: FlexColumnWidth(2), 1: FlexColumnWidth(), 2: FlexColumnWidth()},
+          children: [
+            for (final (source, citations, h) in [
+              ('Source', 'Citations', 'h-index'),
+              ('Scopus', show(p.scopusCitations), show(p.scopusH)),
+              ('Google Scholar', show(p.scholarCitations), show(p.scholarH)),
+              ('OpenAlex', show(p.oaCitations), show(p.oaH)),
+              ('ResearchGate', show(p.rgCitations), ''),
+            ])
+              TableRow(children: [
+                Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(source)),
+                Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(citations, textAlign: TextAlign.right)),
+                Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: Text(h, textAlign: TextAlign.right)),
+              ]),
+          ],
+        ),
+        const SizedBox(height: 4),
+        _LinksRow(p: p),
+        const SizedBox(height: 10),
+      ],
+    ]);
+  }
+
+  Widget _content(List<ResearchProfile> all) {
+    final now = DateTime.now();
+    bool deptOk(ResearchProfile p) => _dept == null || _deptOf(p) == _dept;
+    bool staleOk(ResearchProfile p) => !_staleOnly || p.isStale(now);
+    bool inBand(ResearchProfile p, int band) {
+      final h = p.hFrom(_source);
+      return h != null && hBand(h) == band;
+    }
+
+    bool bandOk(ResearchProfile p) => _band == null || inBand(p, _band!);
+    int value(ResearchProfile p) => (_byH ? p.hFrom(_source) : p.citationsFrom(_source)) ?? -1;
+
+    final shown = [for (final p in all) if (deptOk(p) && staleOk(p) && bandOk(p)) p]
+      ..sort((a, b) => value(b) != value(a) ? value(b).compareTo(value(a)) : a.ownerName.compareTo(b.ownerName));
+    // Each chart ignores its own choice, so the other bars stay to be tapped.
+    final depts = [
+      for (final d in {for (final p in all) _deptOf(p)})
+        () {
+          final people = all.where((p) => _deptOf(p) == d && staleOk(p) && bandOk(p));
+          return (d, _byH ? averageH(people, _source) : totalCitations(people, _source).toDouble());
+        }(),
+    ]..sort((a, b) => b.$2 != a.$2 ? b.$2.compareTo(a.$2) : a.$1.compareTo(b.$1));
+    final most = depts.fold<double>(0, (m, d) => d.$2 > m ? d.$2 : m);
+    final counts = [
+      for (var i = 0; i < kHBands.length; i++) all.where((p) => deptOk(p) && staleOk(p) && inBand(p, i)).length,
+    ];
+    final tallest = counts.fold<int>(0, (m, c) => c > m ? c : m);
+    final stale = all.where((p) => deptOk(p) && bandOk(p) && p.isStale(now)).length;
+    final chosen = [
+      if (_dept != null) _dept!,
+      if (_band != null) 'h-index ${kHBands[_band!]}',
+      if (_staleOnly) 'need update',
+    ];
+
+    return ListView(padding: const EdgeInsets.fromLTRB(10, 8, 10, 40), children: [
+      Row(children: [
+        _box('${shown.length}', 'Profiles', on: false, onTap: _showAll),
+        _box(_number.format(totalCitations(shown, _source)), 'Citations', on: !_byH, onTap: () => _set(() => _byH = false)),
+      ]),
+      Row(children: [
+        _box(averageH(shown, _source).toStringAsFixed(1), 'Average h-index', on: _byH, onTap: () => _set(() => _byH = true)),
+        _box('$stale', 'Need update', on: _staleOnly, onTap: () => _set(() => _staleOnly = !_staleOnly)),
+      ]),
+      Padding(
+        padding: const EdgeInsets.fromLTRB(6, 8, 6, 4),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text('Numbers from', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+          Wrap(spacing: 8, children: [
+            for (final s in ProfileSource.values)
+              ChoiceChip(
+                label: Text(s.label),
+                selected: _source == s,
+                onSelected: (_) => _set(() {
+                  _source = s;
+                  _band = null; // the columns are different for each source
+                }),
+              ),
+          ]),
+        ]),
+      ),
+      if (chosen.isNotEmpty)
+        Card(
+          margin: const EdgeInsets.fromLTRB(5, 6, 5, 6),
+          child: ListTile(
+            title: Text('Showing ${chosen.join(', ')}'),
+            trailing: TextButton(onPressed: _showAll, child: const Text('Show all')),
+          ),
+        ),
+      _section(_byH ? 'Average h-index by department' : 'Citations by department',
+          'Tap a department to see only its faculty', [for (final (name, v) in depts) _deptBar(name, v, most)]),
+      _section('Faculty by h-index', 'Tap a column to see who is in it', [
+        Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+          for (var i = 0; i < counts.length; i++) _column(i, counts[i], tallest),
+        ]),
+      ]),
+      _section(_byH ? 'Faculty, highest h-index first' : 'Faculty, most cited first', 'Tap a name for all the numbers', [
+        if (shown.isEmpty)
+          const Padding(padding: EdgeInsets.symmetric(vertical: 16), child: Text('No faculty match this choice.')),
+        for (var i = 0; i < shown.length; i++) _person(i + 1, shown[i]),
+      ]),
+    ]);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+        appBar: colouredAppBar(refresh: false, title: 'Research dashboard', colors: PageColors.publications),
+        body: StreamBuilder<List<ResearchProfile>>(
+          stream: _all,
+          builder: (context, snap) {
+            if (snap.hasError) {
+              return Center(child: Padding(padding: const EdgeInsets.all(24), child: Text('Could not load: ${snap.error}')));
+            }
+            if (!snap.hasData) return const Center(child: CircularProgressIndicator());
+            final list = snap.data!.where((p) => !p.isEmpty).toList();
+            if (list.isEmpty) {
+              return const Center(
+                child: Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Text('No research profiles yet. Ask faculty to fill in their details.', textAlign: TextAlign.center),
+                ),
+              );
+            }
+            return Align(
+              alignment: Alignment.topCenter,
+              child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 760), child: _content(list)),
+            );
+          },
+        ),
+      );
 }

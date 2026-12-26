@@ -156,6 +156,50 @@ class ResearchProfile {
       );
 }
 
+/// Where the numbers on the research dashboard come from. 'Best' is the
+/// highest number the person has from any source.
+enum ProfileSource {
+  best('Best'),
+  scopus('Scopus'),
+  scholar('Scholar'),
+  openAlex('OpenAlex');
+
+  final String label;
+  const ProfileSource(this.label);
+}
+
+/// The h-index columns of the dashboard: 0–4, 5–9, 10–14, 15+.
+const kHBands = ['0–4', '5–9', '10–14', '15+'];
+int hBand(int h) => h >= 15 ? 3 : (h < 0 ? 0 : h ~/ 5);
+
+extension ProfileNumbers on ResearchProfile {
+  /// Citations from [s]; null when the person has not given them.
+  int? citationsFrom(ProfileSource s) => switch (s) {
+        ProfileSource.scopus => scopusCitations,
+        ProfileSource.scholar => scholarCitations,
+        ProfileSource.openAlex => oaCitations,
+        ProfileSource.best => scholarCitations == null && scopusCitations == null && oaCitations == null && rgCitations == null
+            ? null
+            : bestCitations,
+      };
+
+  int? hFrom(ProfileSource s) => switch (s) {
+        ProfileSource.scopus => scopusH,
+        ProfileSource.scholar => scholarH,
+        ProfileSource.openAlex => oaH,
+        ProfileSource.best => scholarH == null && scopusH == null && oaH == null ? null : bestH,
+      };
+}
+
+int totalCitations(Iterable<ResearchProfile> list, ProfileSource s) =>
+    list.fold(0, (sum, p) => sum + (p.citationsFrom(s) ?? 0));
+
+/// Average h-index of those who have one (0 is left out, as on the profiles page).
+double averageH(Iterable<ResearchProfile> list, ProfileSource s) {
+  final hs = [for (final p in list) p.hFrom(s) ?? 0].where((h) => h > 0).toList();
+  return hs.isEmpty ? 0 : hs.fold<int>(0, (a, b) => a + b) / hs.length;
+}
+
 extension ScopusUpdate on ResearchProfile {
   ResearchProfile withScopus(ScopusStats s) => ResearchProfile(
         ownerUid: ownerUid,

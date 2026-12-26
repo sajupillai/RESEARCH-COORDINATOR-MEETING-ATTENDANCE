@@ -471,6 +471,21 @@ void main() {
     expect(profileRows([p])[1][1], 'A');
   });
 
+  test('research dashboard numbers by source', () {
+    const a = ResearchProfile(ownerUid: 'a', ownerName: 'A', scopusCitations: 100, scopusH: 5, scholarCitations: 200, scholarH: 8);
+    const b = ResearchProfile(ownerUid: 'b', ownerName: 'B', scholarCitations: 50, scholarH: 4);
+    const c = ResearchProfile(ownerUid: 'c', ownerName: 'C', orcid: '0000-0002-1825-0097');
+    expect(b.citationsFrom(ProfileSource.scopus), isNull);
+    expect(a.citationsFrom(ProfileSource.best), 200);
+    expect(c.citationsFrom(ProfileSource.best), isNull);
+    expect(c.hFrom(ProfileSource.best), isNull);
+    expect(totalCitations(const [a, b, c], ProfileSource.best), 250);
+    expect(totalCitations(const [a, b, c], ProfileSource.scopus), 100);
+    expect(averageH(const [a, b, c], ProfileSource.scholar), 6);
+    expect(averageH(const [], ProfileSource.best), 0);
+    expect([0, 4, 5, 9, 10, 14, 15, 40].map(hBand), [0, 0, 1, 1, 2, 2, 3, 3]);
+  });
+
   test('Scopus author answer', () {
     final s = parseScopusAuthor({
       'author-retrieval-response': [
