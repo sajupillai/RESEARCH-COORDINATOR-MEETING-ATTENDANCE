@@ -392,6 +392,62 @@ void main() {
     expect(samePaper(doiA: '', titleA: '', doiB: '', titleB: ''), isFalse);
   });
 
+  test('handwritten minutes are read into items', () {
+    Map<String, dynamic> answer(String text, {String finish = 'STOP'}) => {
+          'candidates': [
+            {
+              'finishReason': finish,
+              'content': {
+                'parts': [
+                  {'text': 'thinking {', 'thought': true},
+                  {'text': text},
+                ]
+              },
+            }
+          ]
+        };
+    final r = parseHandwriting(
+      answer('```json\n{"chair":"Principal","items":['
+          '{"title":"Funding calls","discussion":"DST call was explained.","decision":"Send a proposal.","actionBy":"Saju S","due":"2027-01-12"},'
+          '{"title":"","discussion":"","decision":"Buy [?] sensors","actionBy":"Purchase committee","due":"2027-02-31"},'
+          '{"title":"","discussion":"","decision":""}],'
+          '"otherMatters":"","unclear":["Is it 12 or 17 January?"]}\n```'),
+      faculty: const [Faculty(code: 'KIT1', name: 'Dr. S. Saju'), Faculty(code: 'KIT2', name: 'A. Kumar')],
+    );
+    expect(r.items.length, 2);
+    expect(r.items.first.actionCode, 'KIT1');
+    expect(r.items.first.due, DateTime(2027, 1, 12, 17));
+    expect(r.items.last.actionCode, '');
+    expect(r.items.last.actionName, 'Purchase committee');
+    expect(r.items.last.due, isNull);
+    expect(r.unclear.length, 3); // the question, the linked name and the committee
+    expect(() => parseHandwriting(answer('Sorry')), throwsA(isA<String>()));
+    expect(() => parseHandwriting(answer('{"items":[]}')), throwsA(isA<String>()));
+    expect(() => parseHandwriting(answer('{"items":[', finish: 'MAX_TOKENS')), throwsA(isA<String>()));
+    expect(() => parseHandwriting(const {}), throwsA(isA<String>()));
+  });
+
+  test('reading handwriting never replaces what is already typed', () {
+    const read = ReadMinutes(chair: 'HOD', items: [
+      MinutesItem(title: 'Funding Calls', decision: 'Send a proposal.'),
+      MinutesItem(title: 'Patents', decision: 'File two.'),
+    ]);
+    const now = MeetingMinutes(chair: 'Principal', otherMatters: 'Tea', items: [
+      MinutesItem(title: 'Funding calls'),
+      MinutesItem(title: 'Patents', decision: 'Typed by hand'),
+      MinutesItem(title: 'AOB'),
+    ]);
+    final mm = addReadMinutes(now, read);
+    expect(mm.chair, 'Principal');
+    expect(mm.otherMatters, 'Tea');
+    expect(mm.items.map((i) => i.title), ['Funding calls', 'Patents', 'AOB', 'Patents']);
+    expect(mm.items.first.decision, 'Send a proposal.');
+    expect(mm.items[1].decision, 'Typed by hand');
+    final fresh = addReadMinutes(const MeetingMinutes(items: [MinutesItem(title: 'General discussion')]), read);
+    expect(fresh.items.length, 2);
+    expect(fresh.chair, 'HOD');
+  });
+
   test('NAAC tables count by year', () {
     final projects = [
       Project(ownerUid: 'u', ownerName: 'A', title: 'P1', status: 'Sanctioned', amountLakh: 10, start: DateTime(2025, 7, 1), end: DateTime(2027, 7, 1)),
