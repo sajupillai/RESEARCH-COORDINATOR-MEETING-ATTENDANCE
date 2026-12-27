@@ -686,7 +686,7 @@ Future<ReadMinutes> readHandwriting(Meeting m, List<(Uint8List bytes, String mim
   } catch (_) {
     throw 'Could not reach Google Gemini. Check the internet and try again.';
   }
-  if (res.statusCode == 429) throw 'The Gemini limit is reached for now. Try again later, or check the billing of the key.';
+  if (res.statusCode == 429) throw 'The free Gemini limit is reached for now. Try again later or tomorrow, or type the minutes.';
   if (res.statusCode == 400 && res.body.contains('API key') || res.statusCode == 401 || res.statusCode == 403) {
     throw 'Google did not accept the Gemini API key. Check it in “Gemini key”.';
   }
@@ -727,7 +727,8 @@ class _MinutesScreenState extends State<MinutesScreen> {
         content: SingleChildScrollView(
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             const Text('Create a key at aistudio.google.com/apikey and paste it here. It is kept only on this device.\n\n'
-                'Use a key with billing turned on: with a free key, Google may use the pages to improve its products.'),
+                'A free key works, up to a daily limit. With a free key, Google may keep the pages, its staff may read them, '
+                'and they may be used to improve its products. Google asks you not to send confidential or personal information with a free key.'),
             TextField(controller: c, obscureText: true, decoration: const InputDecoration(labelText: 'Gemini API key')),
           ]),
         ),
@@ -758,7 +759,8 @@ class _MinutesScreenState extends State<MinutesScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('Convert to typed minutes?'),
         content: Text('${files.length} ${files.length == 1 ? 'file' : 'files'} will be sent to Google Gemini, outside CoordiNet, to be read. '
-            'Go on only if your institution allows this for this meeting.\n\n'
+            'With a free Gemini key, Google staff may read them. '
+            'Do not send confidential or personal information with it; type those minutes instead.\n\n'
             'You get a draft to check. Nothing is saved until you tap Save, and what you have already typed is kept.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'key'), child: const Text('Gemini key')),
