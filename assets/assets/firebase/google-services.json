@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "885904802080",
+    "project_id": "attendance-27b16",
+    "storage_bucket": "attendance-27b16.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:885904802080:android:e7868697d09e155d7ad745",
+        "android_client_info": {
+          "package_name": "edu.college.rc.faculty_attendance"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAMj9yU5vGYCJFkpipixc4lhpkCR4_lWPI"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
